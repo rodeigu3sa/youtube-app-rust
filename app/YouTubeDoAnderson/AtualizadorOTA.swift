@@ -1,0 +1,48 @@
+import Foundation
+import CryptoKit
+
+/// Atualização sem recompilar/reinstalar: ao abrir, baixa o pacote
+/// OTA do repositório do Anderson (scripts + filtros), verifica a
+/// assinatura Ed25519 no núcleo Rust e o hash de cada arquivo, e só
+/// então troca. Vale na próxima abertura. Sem assinatura válida,
+/// nada muda — continua o pacote embutido.
+enum AtualizadorOTA {
+    static var pasta: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ota", isDirectory: true)
+    }
+
+    /// Script salvo pelo OTA, se houver (senão a casca usa o embutido).
+    static func scriptSalvo(_ nome: String) -> String? {
+        try? String(contentsOf: pasta.appendingPathComponent(nome), encoding: .utf8)
+    }
+
+    static func verificar() {
+        Task.detached(priority: .background) {
+            let base = String(cString: jaci_url_ota())
+            guard let urlManifesto = URL(string: base + "manifest.json"),
+                  let urlAssinatura = URL(string: base + "manifest.sig"),
+                  let (dadosManifesto, _) = try? await URLSession.shared.data(from: urlManifesto),
+                  let (dadosAssinatura, _) = try? await URLSession.shared.data(from: urlAssinatura),
+                  let manifesto = String(data: dadosManifesto, encoding: .utf8),
+                  let assinatura = String(data: dadosAssinatura, encoding: .utf8),
+                  jaci_ota_valido(manifesto, assinatura) == 1,
+                  let json = try? JSONSerialization.jsonObject(with: dadosManifesto) as? [String: Any],
+                  let arquivos = json["arquivos"] as? [[String: String]]
+            else { return }
+
+            try? FileManager.default.createDirectory(
+                at: pasta, withIntermediateDirectories: true)
+            for arquivo in arquivos {
+                guard let nome = arquivo["nome"], let esperado = arquivo["sha256"],
+                      let url = URL(string: base + nome),
+                      let (dados, _) = try? await URLSession.shared.data(from: url)
+                else { return }
+                let hash = SHA256.hash(data: dados)
+                    .map { String(format: "%02x", $0) }.joined()
+                guard hash == esperado else { return } // adulterado: aborta tudo
+                try? dados.write(to: pasta.appendingPathComponent(nome), options: .atomic)
+            }
+        }
+    }
+}

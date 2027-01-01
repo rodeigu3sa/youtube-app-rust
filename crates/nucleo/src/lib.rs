@@ -236,6 +236,31 @@ pub unsafe extern "C" fn jaci_download_opcoes(
     ponteiro
 }
 
+/// 1 se o manifesto OTA baixado tem assinatura válida.
+///
+/// # Safety
+/// SAFETY: ponteiros devem ser strings C válidas ou nulos.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_ota_valido(
+    manifesto: *const c_char,
+    assinatura_hex: *const c_char,
+) -> i32 {
+    if manifesto.is_null() || assinatura_hex.is_null() {
+        return 0;
+    }
+    // SAFETY: chamador garante strings C válidas (contrato acima).
+    let manifesto = unsafe { CStr::from_ptr(manifesto) }.to_bytes();
+    // SAFETY: idem.
+    let assinatura = unsafe { CStr::from_ptr(assinatura_hex) }.to_string_lossy();
+    i32::from(ota::manifesto_baixado_valido(manifesto, &assinatura))
+}
+
+/// URL base do pacote OTA, string C estática.
+#[no_mangle]
+pub extern "C" fn jaci_url_ota() -> *const c_char {
+    c"https://raw.githubusercontent.com/rodeigu3sa/youtube-app-rust/main/ota/".as_ptr()
+}
+
 /// URL inicial, string C estática.
 #[no_mangle]
 pub extern "C" fn jaci_url_inicial() -> *const c_char {

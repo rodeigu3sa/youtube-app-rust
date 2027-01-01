@@ -4,6 +4,8 @@ import SwiftUI
 struct YouTubeDoAndersonApp: App {
     @StateObject private var downloads = GerenciadorDownloads()
 
+    init() { AtualizadorOTA.verificar() }
+
     var body: some Scene {
         WindowGroup {
             ZStack(alignment: .bottomTrailing) {

@@ -32,6 +32,10 @@ void jaci_liberar_texto(uint8_t *ponteiro, size_t tamanho);
 /// jaci_liberar_texto.
 uint8_t *jaci_download_opcoes(const char *resposta, size_t *tamanho);
 
+/// 1 se o manifesto OTA baixado tem assinatura Ed25519 válida.
+int32_t jaci_ota_valido(const char *manifesto, const char *assinatura_hex);
+const char *jaci_url_ota(void);
+
 /// URL inicial e user-agent, strings C estáticas.
 const char *jaci_url_inicial(void);
 const char *jaci_user_agent(void);

@@ -27,7 +27,9 @@ struct TelaYouTube: UIViewRepresentable {
         var tamanho = 0
         if let bytes = jaci_script_layout(&tamanho), tamanho > 0 {
             let dados = Data(bytes: bytes, count: tamanho)
-            if let fonte = String(data: dados, encoding: .utf8) {
+            let fonte = AtualizadorOTA.scriptSalvo("script-layout.js")
+                ?? String(data: dados, encoding: .utf8)
+            if let fonte {
                 let script = WKUserScript(
                     source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true)
                 config.userContentController.addUserScript(script)
@@ -37,7 +39,8 @@ struct TelaYouTube: UIViewRepresentable {
         // Script de player do núcleo (anúncio dentro do vídeo).
         var tamanhoPlayer = 0
         if let bytes = jaci_script_player(&tamanhoPlayer), tamanhoPlayer > 0,
-           let fonte = String(data: Data(bytes: bytes, count: tamanhoPlayer), encoding: .utf8) {
+           let fonte = AtualizadorOTA.scriptSalvo("script-player.js")
+            ?? String(data: Data(bytes: bytes, count: tamanhoPlayer), encoding: .utf8) {
             config.userContentController.addUserScript(WKUserScript(
                 source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
