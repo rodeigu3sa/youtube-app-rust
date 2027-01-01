@@ -252,7 +252,8 @@ pub unsafe extern "C" fn jaci_ota_valido(
     let manifesto = unsafe { CStr::from_ptr(manifesto) }.to_bytes();
     // SAFETY: idem.
     let assinatura = unsafe { CStr::from_ptr(assinatura_hex) }.to_string_lossy();
-    i32::from(ota::manifesto_baixado_valido(manifesto, &assinatura))
+    std::panic::catch_unwind(|| ota::manifesto_baixado_valido(manifesto, &assinatura))
+        .map_or(0, i32::from)
 }
 
 /// URL base do pacote OTA, string C estática.

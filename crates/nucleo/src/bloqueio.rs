@@ -33,23 +33,27 @@ pub fn regras_webkit_json() -> String {
 
 /// Regras WebKit a partir de uma lista (embutida ou baixada via OTA).
 pub fn regras_webkit_de(filtros: &str) -> String {
-    let mut regras: Vec<String> = Vec::new();
+    let mut regras: Vec<serde_json::Value> = Vec::new();
     for linha in filtros.lines() {
         let linha = linha.trim();
         if let Some(dominio) = linha.strip_prefix("||").and_then(|r| r.strip_suffix('^')) {
             if !dominio.contains('/') {
-                regras.push(format!(
-                    "{{\"trigger\":{{\"url-filter\":\"^https?://([^/]+\\\\.)?{}\",\"load-type\":[\"third-party\"]}},\"action\":{{\"type\":\"block\"}}}}",
-                    dominio.replace('.', "\\\\.")
-                ));
+                regras.push(serde_json::json!({
+                    "trigger": {
+                        "url-filter": format!(r"^https?://([^/]+\.)?{}", dominio.replace('.', r"\.")),
+                        "load-type": ["third-party"]
+                    },
+                    "action": {"type": "block"}
+                }));
             }
         } else if let Some((site, seletor)) = linha.split_once("##") {
-            regras.push(format!(
-                "{{\"trigger\":{{\"url-filter\":\".*\",\"if-domain\":[\"*{site}\"]}},\"action\":{{\"type\":\"css-display-none\",\"selector\":\"{seletor}\"}}}}"
-            ));
+            regras.push(serde_json::json!({
+                "trigger": {"url-filter": ".*", "if-domain": [format!("*{site}")]},
+                "action": {"type": "css-display-none", "selector": seletor}
+            }));
         }
     }
-    format!("[{}]", regras.join(","))
+    serde_json::to_string(&regras).unwrap_or_else(|_| "[]".to_string())
 }
 
 #[cfg(test)]

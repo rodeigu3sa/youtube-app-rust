@@ -47,6 +47,7 @@ enum AtualizadorOTA {
                       let url = URL(string: base + nome),
                       let (dados, _) = try? await URLSession.shared.data(from: url)
                 else { return }
+                guard dados.count <= 2_000_000 else { return } // limite de tamanho
                 let hash = SHA256.hash(data: dados)
                     .map { String(format: "%02x", $0) }.joined()
                 guard hash == esperado else { return } // adulterado: aborta tudo

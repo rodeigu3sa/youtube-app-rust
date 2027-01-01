@@ -49,14 +49,25 @@ final class GerenciadorDownloads: ObservableObject {
 
     func baixar(_ opcao: OpcaoDownload, titulo: String) {
         mostrandoFolha = false
-        guard let url = URL(string: opcao.url) else { return }
+        guard let url = URL(string: opcao.url), url.scheme == "https",
+              url.host?.hasSuffix("googlevideo.com") == true else {
+            aviso = "URL de download não confiável."
+            return
+        }
         progresso = 0
         let tarefa = URLSession.shared.downloadTask(with: url) { [weak self] temporario, resposta, erro in
+            // Copia JÁ: o iOS pode apagar o temporário ao fim deste bloco.
+            let copia = temporario.flatMap { origem -> URL? in
+                let destino = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString)
+                return (try? FileManager.default.copyItem(at: origem, to: destino)) != nil
+                    ? destino : nil
+            }
             Task { @MainActor in
                 guard let self else { return }
                 self.progresso = nil
                 let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
-                guard erro == nil, (200..<300).contains(status), let temporario else {
+                guard erro == nil, (200..<300).contains(status), let temporario = copia else {
                     self.aviso = "Download falhou. Tenta de novo."
                     return
                 }

@@ -12,7 +12,7 @@
 
 (() => {
   'use strict';
-  if (location.hostname === 'music.youtube.com') return; // Music tem layout próprio
+  if (!/(^|\.)youtube\.com$/.test(location.hostname) || location.hostname === 'music.youtube.com') return;
 
   /* ================= Opções ================= */
   const OPCOES = {

@@ -14,7 +14,7 @@ jobs:
       - name: Rust para iOS
         run: |
           rustup target add aarch64-apple-ios
-          cargo build --release -p nucleo --target aarch64-apple-ios
+          cargo test -p nucleo && cargo build --release -p nucleo --target aarch64-apple-ios
           mkdir -p build/rust
           cp target/aarch64-apple-ios/release/libnucleo.a build/rust/
 

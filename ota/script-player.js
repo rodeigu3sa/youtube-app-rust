@@ -5,6 +5,7 @@
 // agendar o anúncio, e fecha diálogo anti-bloqueador retomando o vídeo.
 (function () {
   'use strict';
+  if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
   if (window.__jaciPlayer) return;
   window.__jaciPlayer = true;
 
@@ -75,3 +76,6 @@
     childList: true, subtree: true
   });
 })();
+
+// Não entregar download do vídeo anterior: limpa ao trocar de página.
+document.addEventListener('yt-navigate-start', () => { window.__jaciResposta = null; });
