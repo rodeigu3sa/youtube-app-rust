@@ -25,7 +25,7 @@
     Object.defineProperty(window, 'ytInitialPlayerResponse', {
       configurable: true,
       get: function () { return inicial; },
-      set: function (v) { inicial = limpar(v); }
+      set: function (v) { inicial = limpar(v); window.__jaciResposta = inicial; }
     });
   } catch (e) { /* página sem player: segue */ }
 
@@ -40,7 +40,7 @@
             return resp;
           }
           return resp.clone().json().then(function (json) {
-            limpar(json);
+            window.__jaciResposta = json; limpar(json);
             return new Response(JSON.stringify(json), {
               status: resp.status, statusText: resp.statusText, headers: resp.headers
             });

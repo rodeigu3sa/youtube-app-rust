@@ -4,6 +4,12 @@ import AVFoundation
 
 /// Casca: só hospeda o WKWebView, injeta o script do núcleo Rust e
 /// traduz toque/gesto. Nenhuma regra de layout ou bloqueio mora aqui.
+/// Ponte pra UI nativa alcançar a webview (download).
+final class PonteWeb {
+    static let compartilhada = PonteWeb()
+    weak var web: WKWebView?
+}
+
 struct TelaYouTube: UIViewRepresentable {
     func makeCoordinator() -> Coordenador { Coordenador() }
 
@@ -57,6 +63,7 @@ struct TelaYouTube: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = .white
 
+        PonteWeb.compartilhada.web = web
         if let url = URL(string: String(cString: jaci_url_inicial())) {
             web.load(URLRequest(url: url))
         }

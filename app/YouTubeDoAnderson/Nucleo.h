@@ -28,6 +28,10 @@ const uint8_t *jaci_script_player(size_t *tamanho);
 uint8_t *jaci_regras_webkit(size_t *tamanho);
 void jaci_liberar_texto(uint8_t *ponteiro, size_t tamanho);
 
+/// Opções de download (JSON) da resposta do player. Liberar com
+/// jaci_liberar_texto.
+uint8_t *jaci_download_opcoes(const char *resposta, size_t *tamanho);
+
 /// URL inicial e user-agent, strings C estáticas.
 const char *jaci_url_inicial(void);
 const char *jaci_user_agent(void);

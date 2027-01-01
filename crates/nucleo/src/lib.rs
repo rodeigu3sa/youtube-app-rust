@@ -8,6 +8,7 @@
 use std::ffi::{c_char, CStr};
 
 pub mod bloqueio;
+pub mod download;
 pub mod ota;
 
 /// Script de layout que replica o app iOS (o mesmo do Userscripts v3.1).
@@ -204,6 +205,35 @@ pub unsafe extern "C" fn jaci_liberar_texto(ponteiro: *mut u8, tamanho: usize) {
     }
     // SAFETY: contrato acima — vetor criado em jaci_regras_webkit, dono único.
     drop(unsafe { Vec::from_raw_parts(ponteiro, tamanho, tamanho) });
+}
+
+/// Opções de download (JSON) da resposta do player. Liberar com
+/// `jaci_liberar_texto`.
+///
+/// # Safety
+/// SAFETY: `resposta` deve ser string C válida; `tamanho` nulo ou gravável.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_download_opcoes(
+    resposta: *const c_char,
+    tamanho: *mut usize,
+) -> *mut u8 {
+    let texto = if resposta.is_null() {
+        String::new()
+    } else {
+        // SAFETY: chamador garante string C válida (contrato acima).
+        unsafe { CStr::from_ptr(resposta) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut bytes = download::opcoes_json(&texto).into_bytes();
+    bytes.shrink_to_fit();
+    if !tamanho.is_null() {
+        // SAFETY: chamador garante ponteiro gravável ou nulo (checada acima).
+        unsafe { *tamanho = bytes.len() };
+    }
+    let ponteiro = bytes.as_mut_ptr();
+    std::mem::forget(bytes);
+    ponteiro
 }
 
 /// URL inicial, string C estática.
