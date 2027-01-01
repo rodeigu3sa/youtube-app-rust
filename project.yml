@@ -32,3 +32,5 @@ targets:
         UIBackgroundModes:
           - audio
         UIStatusBarStyle: UIStatusBarStyleDarkContent
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true

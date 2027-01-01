@@ -68,6 +68,7 @@ struct TelaYouTube: UIViewRepresentable {
         }
         web.customUserAgent = String(cString: jaci_user_agent())
         web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.isOpaque = false

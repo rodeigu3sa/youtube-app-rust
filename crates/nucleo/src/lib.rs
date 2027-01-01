@@ -183,8 +183,9 @@ pub unsafe extern "C" fn jaci_script_player(tamanho: *mut usize) -> *const u8 {
 /// SAFETY: `tamanho` deve ser nulo ou apontar para `usize` gravável.
 #[no_mangle]
 pub unsafe extern "C" fn jaci_regras_webkit(tamanho: *mut usize) -> *mut u8 {
-    let mut bytes = bloqueio::regras_webkit_json().into_bytes();
-    bytes.shrink_to_fit();
+    let mut bytes = bloqueio::regras_webkit_json()
+        .into_bytes()
+        .into_boxed_slice();
     if !tamanho.is_null() {
         // SAFETY: chamador garante ponteiro gravável ou nulo (checada acima).
         unsafe { *tamanho = bytes.len() };
@@ -204,7 +205,7 @@ pub unsafe extern "C" fn jaci_liberar_texto(ponteiro: *mut u8, tamanho: usize) {
         return;
     }
     // SAFETY: contrato acima — vetor criado em jaci_regras_webkit, dono único.
-    drop(unsafe { Vec::from_raw_parts(ponteiro, tamanho, tamanho) });
+    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ponteiro, tamanho)) });
 }
 
 /// Opções de download (JSON) da resposta do player. Liberar com
@@ -225,8 +226,9 @@ pub unsafe extern "C" fn jaci_download_opcoes(
             .to_string_lossy()
             .into_owned()
     };
-    let mut bytes = download::opcoes_json(&texto).into_bytes();
-    bytes.shrink_to_fit();
+    let mut bytes = download::opcoes_json(&texto)
+        .into_bytes()
+        .into_boxed_slice();
     if !tamanho.is_null() {
         // SAFETY: chamador garante ponteiro gravável ou nulo (checada acima).
         unsafe { *tamanho = bytes.len() };
@@ -300,8 +302,9 @@ pub unsafe extern "C" fn jaci_regras_webkit_de(
             .to_string_lossy()
             .into_owned()
     };
-    let mut bytes = bloqueio::regras_webkit_de(&texto).into_bytes();
-    bytes.shrink_to_fit();
+    let mut bytes = bloqueio::regras_webkit_de(&texto)
+        .into_bytes()
+        .into_boxed_slice();
     if !tamanho.is_null() {
         // SAFETY: chamador garante ponteiro gravável ou nulo (checada acima).
         unsafe { *tamanho = bytes.len() };

@@ -47,7 +47,7 @@ enum AtualizadorOTA {
                       let url = URL(string: base + nome),
                       let (dados, _) = try? await URLSession.shared.data(from: url)
                 else { return }
-                guard dados.count <= 2_000_000 else { return } // limite de tamanho
+                guard !dados.isEmpty, dados.count <= 2_000_000 else { return }
                 let hash = SHA256.hash(data: dados)
                     .map { String(format: "%02x", $0) }.joined()
                 guard hash == esperado else { return } // adulterado: aborta tudo
@@ -55,15 +55,21 @@ enum AtualizadorOTA {
             }
             try? FileManager.default.createDirectory(
                 at: pasta, withIntermediateDirectories: true)
+            var escreveuTudo = true
             for (nome, dados) in prontos {
                 let destino = pasta.appendingPathComponent(nome)
                 if let anterior = try? Data(contentsOf: destino) {
                     try? anterior.write(
                         to: pasta.appendingPathComponent(nome + ".anterior"), options: .atomic)
                 }
-                try? dados.write(to: destino, options: .atomic)
+                if (try? dados.write(to: destino, options: .atomic)) == nil {
+                    escreveuTudo = false
+                }
             }
-            try? String(versaoNova).write(to: arquivoVersao, atomically: true, encoding: .utf8)
+            if escreveuTudo {
+                try? String(versaoNova).write(
+                    to: arquivoVersao, atomically: true, encoding: .utf8)
+            }
         }
     }
 }

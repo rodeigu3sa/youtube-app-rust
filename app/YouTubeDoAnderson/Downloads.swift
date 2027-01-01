@@ -57,7 +57,7 @@ final class GerenciadorDownloads: ObservableObject {
     func baixar(_ opcao: OpcaoDownload, titulo: String) {
         mostrandoFolha = false
         guard let url = URL(string: opcao.url), url.scheme == "https",
-              url.host?.hasSuffix("googlevideo.com") == true else {
+              url.host == "googlevideo.com" || url.host?.hasSuffix(".googlevideo.com") == true else {
             aviso = "URL de download não confiável."
             return
         }
@@ -79,6 +79,8 @@ final class GerenciadorDownloads: ObservableObject {
                     return
                 }
                 let nome = titulo.isEmpty ? "video" : titulo
+                    .components(separatedBy: CharacterSet(charactersIn: "/\\:"))
+                    .joined(separator: "-")
                 let destino = FileManager.default
                     .urls(for: .documentDirectory, in: .userDomainMask)[0]
                     .appendingPathComponent(nome)

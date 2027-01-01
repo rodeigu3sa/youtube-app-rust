@@ -3,7 +3,7 @@
 //! Ed25519 do manifesto + hash SHA-256 de cada arquivo. Chave pública
 //! nossa embutida; chave privada nunca sai da máquina do Anderson.
 
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 /// Chave pública OTA embutida (privada fora do repositório, com a Jaci).
@@ -22,7 +22,7 @@ pub fn manifesto_valido(chave_publica: &[u8; 32], manifesto: &[u8], assinatura: 
         return false;
     };
     chave
-        .verify(manifesto, &Signature::from_bytes(assinatura))
+        .verify_strict(manifesto, &Signature::from_bytes(assinatura))
         .is_ok()
 }
 
