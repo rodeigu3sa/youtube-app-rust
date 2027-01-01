@@ -36,6 +36,9 @@ uint8_t *jaci_download_opcoes(const char *resposta, size_t *tamanho);
 int32_t jaci_ota_valido(const char *manifesto, const char *assinatura_hex);
 const char *jaci_url_ota(void);
 
+int32_t jaci_deve_bloquear_url(const char *url, const char *origem);
+uint8_t *jaci_regras_webkit_de(const char *filtros, size_t *tamanho);
+
 /// URL inicial e user-agent, strings C estáticas.
 const char *jaci_url_inicial(void);
 const char *jaci_user_agent(void);

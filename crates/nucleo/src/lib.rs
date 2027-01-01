@@ -261,6 +261,55 @@ pub extern "C" fn jaci_url_ota() -> *const c_char {
     c"https://raw.githubusercontent.com/rodeigu3sa/youtube-app-rust/main/ota/".as_ptr()
 }
 
+/// 1 se a URL deve ser bloqueada pelo motor adblock-rust.
+///
+/// # Safety
+/// SAFETY: ponteiros devem ser strings C válidas ou nulos.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_deve_bloquear_url(url: *const c_char, origem: *const c_char) -> i32 {
+    if url.is_null() {
+        return 0;
+    }
+    // SAFETY: chamador garante strings C válidas (contrato acima).
+    let url = unsafe { CStr::from_ptr(url) }.to_string_lossy();
+    let origem = if origem.is_null() {
+        std::borrow::Cow::Borrowed("https://m.youtube.com/")
+    } else {
+        // SAFETY: idem.
+        unsafe { CStr::from_ptr(origem) }.to_string_lossy()
+    };
+    i32::from(bloqueio::deve_bloquear_url(&url, &origem))
+}
+
+/// Regras WebKit a partir de lista de filtros (OTA). Liberar com
+/// `jaci_liberar_texto`.
+///
+/// # Safety
+/// SAFETY: `filtros` string C válida; `tamanho` nulo ou gravável.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_regras_webkit_de(
+    filtros: *const c_char,
+    tamanho: *mut usize,
+) -> *mut u8 {
+    let texto = if filtros.is_null() {
+        String::new()
+    } else {
+        // SAFETY: chamador garante string C válida (contrato acima).
+        unsafe { CStr::from_ptr(filtros) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut bytes = bloqueio::regras_webkit_de(&texto).into_bytes();
+    bytes.shrink_to_fit();
+    if !tamanho.is_null() {
+        // SAFETY: chamador garante ponteiro gravável ou nulo (checada acima).
+        unsafe { *tamanho = bytes.len() };
+    }
+    let ponteiro = bytes.as_mut_ptr();
+    std::mem::forget(bytes);
+    ponteiro
+}
+
 /// URL inicial, string C estática.
 #[no_mangle]
 pub extern "C" fn jaci_url_inicial() -> *const c_char {

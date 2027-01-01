@@ -76,14 +76,14 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
         return Vec::new();
     };
     let mut opcoes: Vec<OpcaoDownload> = Vec::new();
-    for chave in ["formats", "adaptiveFormats"] {
-        if let Some(lista) = streaming.get(chave).and_then(Value::as_array) {
-            opcoes.extend(lista.iter().filter_map(opcao_de));
-        }
+    // Só progressivo (áudio+vídeo juntos) e áudio adaptativo: vídeo
+    // adaptativo puro entregaria arquivo sem som (revisão 01/01).
+    if let Some(lista) = streaming.get("formats").and_then(Value::as_array) {
+        opcoes.extend(lista.iter().filter_map(opcao_de));
     }
-    // Progressivo (formats) já vem com áudio; adaptativo de vídeo puro
-    // fica fora da lista simples pra não entregar vídeo sem som.
-    opcoes.retain(|o| o.so_audio || o.mime.contains("mp4") && o.altura <= 720);
+    if let Some(lista) = streaming.get("adaptiveFormats").and_then(Value::as_array) {
+        opcoes.extend(lista.iter().filter_map(opcao_de).filter(|o| o.so_audio));
+    }
     opcoes.sort_by_key(|o| (o.so_audio, std::cmp::Reverse(o.altura)));
     opcoes.dedup_by(|a, b| a.itag == b.itag);
     opcoes

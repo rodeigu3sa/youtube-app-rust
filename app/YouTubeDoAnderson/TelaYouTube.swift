@@ -23,6 +23,10 @@ struct TelaYouTube: UIViewRepresentable {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .default() // login Google persiste
 
+        config.userContentController.addUserScript(WKUserScript(
+            source: "window.__jaciApp = true;",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+
         // Script de layout do núcleo Rust, antes da página desenhar.
         var tamanho = 0
         if let bytes = jaci_script_layout(&tamanho), tamanho > 0 {
@@ -49,7 +53,10 @@ struct TelaYouTube: UIViewRepresentable {
 
         // Regras content blocker geradas pelo núcleo Rust (adblock-rust).
         var tamanhoRegras = 0
-        if let ponteiro = jaci_regras_webkit(&tamanhoRegras), tamanhoRegras > 0 {
+        let filtrosOTA = AtualizadorOTA.scriptSalvo("filtros.txt")
+        let ponteiroRegras = filtrosOTA.map { jaci_regras_webkit_de($0, &tamanhoRegras) }
+            ?? jaci_regras_webkit(&tamanhoRegras)
+        if let ponteiro = ponteiroRegras, tamanhoRegras > 0 {
             let json = String(
                 data: Data(bytes: ponteiro, count: tamanhoRegras), encoding: .utf8) ?? "[]"
             jaci_liberar_texto(ponteiro, tamanhoRegras)
@@ -85,8 +92,8 @@ struct TelaYouTube: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            // Bloqueio decidido no núcleo Rust.
-            if let host = url.host, jaci_deve_bloquear(host) == 1 {
+            // Bloqueio decidido no núcleo Rust (motor adblock-rust).
+            if jaci_deve_bloquear_url(url.absoluteString, "https://m.youtube.com/") == 1 {
                 decisionHandler(.cancel)
                 return
             }

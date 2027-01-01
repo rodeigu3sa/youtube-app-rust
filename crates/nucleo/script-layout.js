@@ -12,6 +12,7 @@
 
 (() => {
   'use strict';
+  if (location.hostname === 'music.youtube.com') return; // Music tem layout próprio
 
   /* ================= Opções ================= */
   const OPCOES = {
@@ -24,14 +25,14 @@
     barraFlutuante: true,       // pill de vidro: Início · Shorts · + · você
     cabecalhoApp: true,         // logo + mensagens + notificações + busca
     linhaDeFeeds: true,         // Início · Inscrições · Música · Ao vivo · Podcasts · Mais
-    seloDeTeste: true,          // mostra "Jaci ✓" por 2,5 s ao carregar, pra confirmar que rodou
+    seloDeTeste: false,          // mostra "Jaci ✓" por 2,5 s ao carregar, pra confirmar que rodou
   };
 
   // Rodando numa aba do Safari (não em web app): a barra do Safari ocupa o rodapé,
   // então a pill flutuante sobe um pouco pra não colidir com ela.
   const ua = navigator.userAgent;
   const ehSafari = /Version\/[\d.]+.*Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|Orion/.test(ua);
-  const emAbaSafari = ehSafari && !window.navigator.standalone &&
+  const emAbaSafari = !window.__jaciApp && ehSafari && !window.navigator.standalone &&
     !window.matchMedia('(display-mode: standalone)').matches;
   const respiroRodape = emAbaSafari ? '64px' : '14px';
 

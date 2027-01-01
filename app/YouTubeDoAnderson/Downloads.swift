@@ -51,11 +51,12 @@ final class GerenciadorDownloads: ObservableObject {
         mostrandoFolha = false
         guard let url = URL(string: opcao.url) else { return }
         progresso = 0
-        let tarefa = URLSession.shared.downloadTask(with: url) { [weak self] temporario, _, erro in
+        let tarefa = URLSession.shared.downloadTask(with: url) { [weak self] temporario, resposta, erro in
             Task { @MainActor in
                 guard let self else { return }
                 self.progresso = nil
-                guard erro == nil, let temporario else {
+                let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
+                guard erro == nil, (200..<300).contains(status), let temporario else {
                     self.aviso = "Download falhou. Tenta de novo."
                     return
                 }

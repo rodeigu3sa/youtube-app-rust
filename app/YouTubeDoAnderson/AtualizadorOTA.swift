@@ -31,18 +31,33 @@ enum AtualizadorOTA {
                   let arquivos = json["arquivos"] as? [[String: String]]
             else { return }
 
-            try? FileManager.default.createDirectory(
-                at: pasta, withIntermediateDirectories: true)
+            // Só versão maior que a instalada (sem downgrade/replay).
+            let versaoNova = (json["versao"] as? NSNumber)?.intValue ?? 0
+            let arquivoVersao = pasta.appendingPathComponent("versao.txt")
+            let versaoAtual = Int(
+                (try? String(contentsOf: arquivoVersao, encoding: .utf8)) ?? "0") ?? 0
+            guard versaoNova > versaoAtual else { return }
+
+            // Baixa e confere TUDO antes de trocar qualquer arquivo.
+            let permitidos: Set<String> = ["script-layout.js", "script-player.js", "filtros.txt"]
+            var prontos: [(String, Data)] = []
             for arquivo in arquivos {
-                guard let nome = arquivo["nome"], let esperado = arquivo["sha256"],
+                guard let nome = arquivo["nome"], permitidos.contains(nome),
+                      let esperado = arquivo["sha256"],
                       let url = URL(string: base + nome),
                       let (dados, _) = try? await URLSession.shared.data(from: url)
                 else { return }
                 let hash = SHA256.hash(data: dados)
                     .map { String(format: "%02x", $0) }.joined()
                 guard hash == esperado else { return } // adulterado: aborta tudo
+                prontos.append((nome, dados))
+            }
+            try? FileManager.default.createDirectory(
+                at: pasta, withIntermediateDirectories: true)
+            for (nome, dados) in prontos {
                 try? dados.write(to: pasta.appendingPathComponent(nome), options: .atomic)
             }
+            try? String(versaoNova).write(to: arquivoVersao, atomically: true, encoding: .utf8)
         }
     }
 }

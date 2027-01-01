@@ -28,8 +28,13 @@ pub fn deve_bloquear_url(url: &str, origem: &str) -> bool {
 /// Regras no formato content blocker do WebKit (JSON), geradas da
 /// mesma lista — a casca compila com `WKContentRuleListStore`.
 pub fn regras_webkit_json() -> String {
+    regras_webkit_de(FILTROS)
+}
+
+/// Regras WebKit a partir de uma lista (embutida ou baixada via OTA).
+pub fn regras_webkit_de(filtros: &str) -> String {
     let mut regras: Vec<String> = Vec::new();
-    for linha in FILTROS.lines() {
+    for linha in filtros.lines() {
         let linha = linha.trim();
         if let Some(dominio) = linha.strip_prefix("||").and_then(|r| r.strip_suffix('^')) {
             if !dominio.contains('/') {
