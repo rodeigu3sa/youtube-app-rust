@@ -1,0 +1,26 @@
+! Lista própria do Anderson (sintaxe Adblock Plus), motor adblock-rust da Brave.
+! Shorts NÃO é escondido (decisão do Anderson) — nenhuma regra de Shorts aqui.
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||googletagmanager.com^
+||google-analytics.com^
+||adservice.google.com^
+||pagead2.googlesyndication.com^
+||static.doubleclick.net^
+||googleads.g.doubleclick.net^
+||youtube.com/api/stats/ads^
+||youtube.com/pagead/^
+||youtube.com/ptracking^
+||youtube.com/api/stats/qoe?*&adformat^
+||s.youtube.com/api/stats/ads^
+||www.youtube.com/api/stats/ads^
+||m.youtube.com/api/stats/ads^
+||youtube-nocookie.com/api/stats/ads^
+m.youtube.com##.ad-container
+m.youtube.com##ytm-companion-ad-renderer
+m.youtube.com##ytm-promoted-video-renderer
+m.youtube.com##ytm-promoted-sparkles-web-renderer
+www.youtube.com##.ad-container
+www.youtube.com##ytd-companion-slot-renderer
+www.youtube.com##ytd-promoted-video-renderer

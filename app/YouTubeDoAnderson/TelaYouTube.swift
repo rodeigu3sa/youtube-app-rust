@@ -1,0 +1,95 @@
+import SwiftUI
+import WebKit
+import AVFoundation
+
+/// Casca: só hospeda o WKWebView, injeta o script do núcleo Rust e
+/// traduz toque/gesto. Nenhuma regra de layout ou bloqueio mora aqui.
+struct TelaYouTube: UIViewRepresentable {
+    func makeCoordinator() -> Coordenador { Coordenador() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        // Áudio continua com a tela bloqueada / app em segundo plano.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.websiteDataStore = .default() // login Google persiste
+
+        // Script de layout do núcleo Rust, antes da página desenhar.
+        var tamanho = 0
+        if let bytes = jaci_script_layout(&tamanho), tamanho > 0 {
+            let dados = Data(bytes: bytes, count: tamanho)
+            if let fonte = String(data: dados, encoding: .utf8) {
+                let script = WKUserScript(
+                    source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                config.userContentController.addUserScript(script)
+            }
+        }
+
+        // Script de player do núcleo (anúncio dentro do vídeo).
+        var tamanhoPlayer = 0
+        if let bytes = jaci_script_player(&tamanhoPlayer), tamanhoPlayer > 0,
+           let fonte = String(data: Data(bytes: bytes, count: tamanhoPlayer), encoding: .utf8) {
+            config.userContentController.addUserScript(WKUserScript(
+                source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+
+        let web = WKWebView(frame: .zero, configuration: config)
+
+        // Regras content blocker geradas pelo núcleo Rust (adblock-rust).
+        var tamanhoRegras = 0
+        if let ponteiro = jaci_regras_webkit(&tamanhoRegras), tamanhoRegras > 0 {
+            let json = String(
+                data: Data(bytes: ponteiro, count: tamanhoRegras), encoding: .utf8) ?? "[]"
+            jaci_liberar_texto(ponteiro, tamanhoRegras)
+            WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "jaci-bloqueio", encodedContentRuleList: json
+            ) { lista, _ in
+                if let lista { web.configuration.userContentController.add(lista) }
+            }
+        }
+        web.customUserAgent = String(cString: jaci_user_agent())
+        web.navigationDelegate = context.coordinator
+        web.allowsBackForwardNavigationGestures = true
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.isOpaque = false
+        web.backgroundColor = .white
+
+        if let url = URL(string: String(cString: jaci_url_inicial())) {
+            web.load(URLRequest(url: url))
+        }
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {}
+
+    final class Coordenador: NSObject, WKNavigationDelegate {
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+            // Bloqueio decidido no núcleo Rust.
+            if let host = url.host, jaci_deve_bloquear(host) == 1 {
+                decisionHandler(.cancel)
+                return
+            }
+            // Link externo abre fora; YouTube/Google ficam dentro.
+            let dentro = ["youtube.com", "youtu.be", "google.com", "googlevideo.com"]
+            if navigationAction.navigationType == .linkActivated,
+               let host = url.host,
+               !dentro.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+                UIApplication.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+}

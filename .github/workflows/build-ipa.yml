@@ -1,0 +1,45 @@
+name: Build IPA (sem assinatura)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust para iOS
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo build --release -p nucleo --target aarch64-apple-ios
+          mkdir -p build/rust
+          cp target/aarch64-apple-ios/release/libnucleo.a build/rust/
+
+      - name: Gerar projeto Xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Compilar app (sem assinatura)
+        run: |
+          xcodebuild -project YouTubeDoAnderson.xcodeproj \
+            -scheme YouTubeDoAnderson \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/derived \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Empacotar IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/derived/Build/Products/Release-iphoneos/YouTube.app build/Payload/
+          cd build && zip -qry YouTubeDoAnderson.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YouTubeDoAnderson-ipa
+          path: build/YouTubeDoAnderson.ipa

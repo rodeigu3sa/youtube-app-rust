@@ -1,0 +1,33 @@
+name: YouTubeDoAnderson
+options:
+  bundleIdPrefix: br.anderson
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  YouTubeDoAnderson:
+    type: application
+    platform: iOS
+    sources:
+      - app/YouTubeDoAnderson
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.anderson.youtube
+        PRODUCT_NAME: YouTube
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_OBJC_BRIDGING_HEADER: app/YouTubeDoAnderson/Nucleo.h
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/rust"
+        OTHER_LDFLAGS: "-lnucleo"
+        CODE_SIGNING_ALLOWED: "NO"
+    info:
+      path: app/YouTubeDoAnderson/Info.plist
+      properties:
+        CFBundleDisplayName: YouTube
+        UILaunchStoryboardName: ""
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes:
+          - audio
+        UIStatusBarStyle: UIStatusBarStyleDarkContent
