@@ -56,7 +56,12 @@ enum AtualizadorOTA {
             try? FileManager.default.createDirectory(
                 at: pasta, withIntermediateDirectories: true)
             for (nome, dados) in prontos {
-                try? dados.write(to: pasta.appendingPathComponent(nome), options: .atomic)
+                let destino = pasta.appendingPathComponent(nome)
+                if let anterior = try? Data(contentsOf: destino) {
+                    try? anterior.write(
+                        to: pasta.appendingPathComponent(nome + ".anterior"), options: .atomic)
+                }
+                try? dados.write(to: destino, options: .atomic)
             }
             try? String(versaoNova).write(to: arquivoVersao, atomically: true, encoding: .utf8)
         }

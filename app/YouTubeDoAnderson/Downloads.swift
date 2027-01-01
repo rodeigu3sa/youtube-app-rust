@@ -22,12 +22,19 @@ struct OpcaoDownload: Decodable, Identifiable {
 @MainActor
 final class GerenciadorDownloads: ObservableObject {
     @Published var opcoes: [OpcaoDownload] = []
+    @Published var tituloAtual = "video"
+    private var observacao: NSKeyValueObservation?
     @Published var mostrandoFolha = false
     @Published var progresso: Double?
     @Published var arquivoPronto: URL?
     @Published var aviso: String?
 
     func pedirOpcoes(da web: WKWebView) {
+        web.evaluateJavaScript("document.title.replace(/ - YouTube$/, '')") { [weak self] valor, _ in
+            if let titulo = valor as? String, !titulo.isEmpty {
+                Task { @MainActor in self?.tituloAtual = titulo }
+            }
+        }
         let js = "JSON.stringify(window.__jaciResposta || window.ytInitialPlayerResponse || {})"
         web.evaluateJavaScript(js) { [weak self] resultado, _ in
             guard let self, let resposta = resultado as? String else { return }
@@ -84,6 +91,9 @@ final class GerenciadorDownloads: ObservableObject {
                     self.aviso = "Não consegui salvar o arquivo."
                 }
             }
+        }
+        observacao = tarefa.progress.observe(\.fractionCompleted) { [weak self] progresso, _ in
+            Task { @MainActor in self?.progresso = progresso.fractionCompleted }
         }
         tarefa.resume()
     }
