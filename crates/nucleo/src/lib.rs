@@ -24,6 +24,7 @@ pub enum Rota {
     Notificacoes,
     Podcasts,
     Canal,
+    Music,
     Outra,
 }
 
@@ -39,12 +40,16 @@ impl Rota {
             Rota::Notificacoes => 6,
             Rota::Podcasts => 7,
             Rota::Canal => 8,
-            Rota::Outra => 9,
+            Rota::Music => 9,
+            Rota::Outra => 10,
         }
     }
 }
 
 /// Classifica o caminho da URL na rota do app.
+/// URL do YouTube Music, aberto dentro do app (pedido do Anderson).
+pub const URL_MUSIC: &str = "https://music.youtube.com/";
+
 pub fn rota_de_caminho(caminho: &str) -> Rota {
     if caminho == "/" || caminho.is_empty() {
         Rota::Inicio
@@ -226,6 +231,8 @@ mod testes {
         assert_eq!(rota_de_caminho("/feed/subscriptions"), Rota::Inscricoes);
         assert_eq!(rota_de_caminho("/@rodrigu3sa"), Rota::Canal);
         assert_eq!(rota_de_caminho("/qualquer"), Rota::Outra);
+        assert_eq!(Rota::Music.codigo(), 9);
+        assert!(URL_MUSIC.contains("music.youtube.com"));
     }
 
     #[test]

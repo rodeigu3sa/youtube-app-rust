@@ -24,3 +24,5 @@ m.youtube.com##ytm-promoted-sparkles-web-renderer
 www.youtube.com##.ad-container
 www.youtube.com##ytd-companion-slot-renderer
 www.youtube.com##ytd-promoted-video-renderer
+||music.youtube.com/api/stats/ads^
+music.youtube.com##.ad-container

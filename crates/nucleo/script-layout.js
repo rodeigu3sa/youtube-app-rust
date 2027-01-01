@@ -40,7 +40,7 @@
     shorts: '/shorts',
     voce: '/feed/you',
     inscricoes: '/feed/subscriptions',
-    musica: '/channel/UC-9-kyTW8ZkZNDHQJ6FgpwQ',
+    musica: 'https://music.youtube.com/', // YouTube Music dentro do app
     aoVivo: '/results?search_query=ao+vivo&sp=EgJAAQ%253D%253D',
     podcasts: '/podcasts',
     mais: '/feed/trending',
