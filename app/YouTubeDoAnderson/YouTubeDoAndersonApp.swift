@@ -487,7 +487,7 @@ struct YouTubeDoAndersonApp: App {
     static func semSegredo(_ texto: String) -> String {
         let padrao = "(?i)(api[_-]?key|access[_-]?token|refresh[_-]?token"
             + "|id[_-]?token|token|chave|senha|password|authorization"
-            + "|cookie|sapisid)(\\"?\\s*[:=]\\s*\\"?)[A-Za-z0-9._~+/=-]+"
+            + #"|cookie|sapisid)("?\s*[:=]\s*"?)[A-Za-z0-9._~+/=-]+"#
         let limpo = texto.replacingOccurrences(
             of: padrao, with: "$1$2<oculto>", options: .regularExpression)
         return String(limpo.prefix(600))
