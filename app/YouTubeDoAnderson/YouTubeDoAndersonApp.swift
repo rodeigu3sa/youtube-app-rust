@@ -327,12 +327,12 @@ struct YouTubeDoAndersonApp: App {
                         Button { ponte.minimizarPlayer() } label: {
                             Label("Minimizar", systemImage: "chevron.down")
                                 .font(.caption.bold()).frame(minHeight: 44)
-                                .padding(.horizontal, 10).vidroCapsula()
+                                .padding(.horizontal, 10).vidroCapsula(claro: true)
                         }
                         Button { pip() } label: {
                             Label("PiP", systemImage: "pip.enter")
                                 .font(.caption.bold()).frame(minHeight: 44)
-                                .padding(.horizontal, 10).vidroCapsula()
+                                .padding(.horizontal, 10).vidroCapsula(claro: true)
                         }
                         Button {
                             if let web = ponte.webPlayer {
@@ -341,7 +341,7 @@ struct YouTubeDoAndersonApp: App {
                         } label: {
                             Label("Download", systemImage: "arrow.down.circle.fill")
                                 .font(.caption.bold()).frame(minHeight: 44)
-                                .padding(.horizontal, 10).vidroCapsula()
+                                .padding(.horizontal, 10).vidroCapsula(claro: true)
                         }
                     }
                     .foregroundStyle(.primary)
@@ -803,9 +803,12 @@ extension URL: @retroactive Identifiable { public var id: String { absoluteStrin
 struct VidroCapsula: ViewModifier {
     var escuro = false
     var raio: Double?
-    /// Preset clear do liquid-rust (sobre mídia): `.clear` do
-    /// sistema + dimming do token; parâmetros ópticos publicados
-    /// (refraction/depth/...) não têm knob no glassEffect.
+    /// Preset clear do liquid-rust (sobre mídia/vídeo, botões do
+    /// player): `.clear` do sistema + dimming do token no iOS
+    /// 26+; parâmetros ópticos publicados (refraction/depth/...)
+    /// não têm knob no glassEffect e ficam só declarados em
+    /// vidro.rs. Antes do iOS 26 não há clear: fallback é só
+    /// dimming + borda sobre o conteúdo, sem material.
     var claro = false
     @Environment(\.accessibilityReduceTransparency)
     private var reduzirTransparencia
@@ -813,8 +816,9 @@ struct VidroCapsula: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         let raioFinal = raio.map { CGFloat($0) }
             ?? CGFloat(jaci_token(TOKEN_VIDRO_RAIO_CAPSULA))
-        // Forma conhecida (RoundedRectangle contínuo, smoothing
-        // do token liquid): glassEffect interativo do iOS 26.
+        // Forma conhecida (RoundedRectangle contínuo do sistema;
+        // squircle smoothing 60% do liquid não tem knob aqui e
+        // fica só declarado): glassEffect interativo do iOS 26.
         let forma = RoundedRectangle(cornerRadius: raioFinal, style: .continuous)
         if #available(iOS 26.0, *), !reduzirTransparencia {
             if claro {
@@ -835,6 +839,17 @@ struct VidroCapsula: ViewModifier {
                             * jaci_token(TOKEN_VIDRO_TINT_CLARO_FATOR))).interactive(),
                     in: forma)
             }
+        } else if claro, !reduzirTransparencia {
+            // Sem glassEffect não há preset clear de verdade:
+            // dimming do token + borda, conteúdo atrás visível.
+            // Com Reduzir Transparência cai no fundo sólido abaixo.
+            content
+                .background(
+                    Color.black.opacity(
+                        jaci_token(TOKEN_LIQUID_CLEAR_DIMMING)),
+                    in: forma)
+                .overlay(forma.stroke(.white.opacity(
+                    jaci_token(TOKEN_VIDRO_BORDA_FALLBACK_ESCURO))))
         } else if escuro {
             content
                 .background(.ultraThinMaterial, in: forma)
@@ -880,7 +895,7 @@ struct IlhaAbas: View {
         Group {
             if recolhida {
                 Button {
-                    withAnimation(springIlha()) {
+                    withAnimation(springLiquidIlha(recolhida: false)) {
                         recolhida = false
                     }
                 } label: {
@@ -938,7 +953,7 @@ struct IlhaAbas: View {
             ? CGFloat(jaci_token(TOKEN_VIDRO_ESCALA_RECOLHIDA)) : 1,
             anchor: .leading)
         .padding(.bottom, CGFloat(jaci_token(TOKEN_ILHA_MARGEM_BOTTOM)))
-        .animation(springIlha(), value: recolhida)
+        .animation(springLiquidIlha(recolhida: recolhida), value: recolhida)
         .animation(springIlha(), value: abaAtiva)
     }
 

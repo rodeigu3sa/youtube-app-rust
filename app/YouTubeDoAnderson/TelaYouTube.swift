@@ -48,6 +48,20 @@ func springPlayer() -> Animation {
             dampingFraction: jaci_token(TOKEN_SPRING_PLAYER_AMORTECIMENTO))
 }
 
+/// Springs liquid-rust da ilha: duration/bounce dos tokens
+/// expandir/colapsar convertidos no núcleo (aproximação
+/// declarada em vidro.rs). Aba/player seguem nos springs
+/// response/damping provados acima, sem misturar modelos.
+func springLiquidIlha(recolhida: Bool) -> Animation {
+    .spring(
+        response: jaci_spring_resposta(jaci_token(
+            recolhida ? TOKEN_LIQUID_SPRING_COLAPSAR_DURACAO
+                : TOKEN_LIQUID_SPRING_EXPANDIR_DURACAO)),
+        dampingFraction: jaci_spring_amortecimento(jaci_token(
+            recolhida ? TOKEN_LIQUID_SPRING_COLAPSAR_BOUNCE
+                : TOKEN_LIQUID_SPRING_EXPANDIR_BOUNCE)))
+}
+
 /// Ponte pra UI nativa alcançar as webviews e mostrar falha.
 /// Dona das webviews vivas (abas + player) e do estado de chrome.
 final class PonteWeb: ObservableObject {
@@ -144,8 +158,10 @@ final class PonteWeb: ObservableObject {
 
         // Config especificada pelo Rust (tokens) pro JS consumir:
         // gesto/vidro iguais nos dois lados, sem número duplicado.
+        // transparenciaJS é o alpha CSS .72 do vidro JS (token
+        // próprio), não o slider .5 do glassEffect nativo.
         let configJS = "window.__jaciConfig={"
-            + "transparencia:\(jaci_token(TOKEN_VIDRO_TRANSPARENCIA)),"
+            + "transparenciaJS:\(jaci_token(TOKEN_VIDRO_ALPHA_JS)),"
             + "vidroAltura:\(jaci_token(TOKEN_VIDRO_ALTURA_ILHA)),"
             + "vidroRaio:\(jaci_token(TOKEN_VIDRO_RAIO_ILHA)),"
             + "vidroBlur:\(jaci_token(TOKEN_VIDRO_BLUR_FALLBACK)),"
@@ -428,17 +444,40 @@ final class PonteWeb: ObservableObject {
         deslocamentoArrastoPlayer = 0
         let geracao = geracaoPlayer
         let player = webView(para: Self.chavePlayer)
-        // Music tocando: lembra pra voltar ao fechar o vídeo, e
-        // pausa já (consulta antes de suspender, senão o JS lê
-        // pausado). Outras abas suspendem direto: só o vídeo toca.
+        // Music tocando: captura SÓ na transição oculto->expandido
+        // (relacionado com player expandido/mini já pausou a Music
+        // na 1ª abertura; capturar de novo lia pausado e apagava
+        // o "tocava"). Callback acumula com OR, nunca apaga. Se
+        // fechar antes do callback, ele retoma na hora em vez de
+        // ser descartado pela geração. Outras abas suspendem
+        // direto: só o vídeo toca.
+        let transicaoDeOculto = estadoPlayer == .oculto
+        if transicaoDeOculto { musicTocavaAntesDoVideo = false }
         if let music = webs[AbaApp.music.rawValue] {
-            music.evaluateJavaScript(
-                "(()=>{const v=document.querySelector('video');"
-                + "const tocava=!!(v&&!v.paused&&!v.ended);"
-                + "document.querySelectorAll('video').forEach(x=>x.pause());"
-                + "return tocava})()") { [weak self] valor, _ in
-                guard let self, geracao == self.geracaoPlayer else { return }
-                self.musicTocavaAntesDoVideo = (valor as? Bool) == true
+            if transicaoDeOculto {
+                music.evaluateJavaScript(
+                    "(()=>{const v=document.querySelector('video');"
+                    + "const tocava=!!(v&&!v.paused&&!v.ended);"
+                    + "document.querySelectorAll('video').forEach(x=>x.pause());"
+                    + "return tocava})()") { [weak self] valor, _ in
+                    guard let self else { return }
+                    let tocava = (valor as? Bool) == true
+                    if geracao == self.geracaoPlayer
+                        || self.estadoPlayer != .oculto {
+                        // Ainda neste vídeo (expandido/mini) ou já
+                        // reabriu outro: guarda pra fechar depois.
+                        self.musicTocavaAntesDoVideo =
+                            self.musicTocavaAntesDoVideo || tocava
+                        music.setAllMediaPlaybackSuspended(
+                            true, completionHandler: nil)
+                    } else if tocava {
+                        // Fechou antes do callback: não perde a
+                        // retomada, ela acontece agora.
+                        self.musicTocavaAntesDoVideo = true
+                        self.retomarMusicSeTocava()
+                    }
+                }
+            } else {
                 music.setAllMediaPlaybackSuspended(true, completionHandler: nil)
             }
         }
@@ -512,6 +551,21 @@ final class PonteWeb: ObservableObject {
         }
     }
 
+    /// Music que tocava antes do vídeo volta a tocar — exceto com
+    /// Shorts em foco (áudio duplo não; aí fica pausada e a marca
+    /// limpa igual). Usado ao fechar e no callback tardio da
+    /// captura quando o fechamento veio antes dele.
+    private func retomarMusicSeTocava() {
+        guard musicTocavaAntesDoVideo else { return }
+        musicTocavaAntesDoVideo = false
+        guard abaAtiva != .shorts,
+              let music = webs[AbaApp.music.rawValue] else { return }
+        music.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        music.evaluateJavaScript(
+            "(()=>{const v=document.querySelector('video');if(v)v.play()})()",
+            completionHandler: nil)
+    }
+
     func fecharPlayer() {
         webPlayer?.evaluateJavaScript(
             "(()=>{document.querySelectorAll('video').forEach(v=>v.pause());"
@@ -523,16 +577,7 @@ final class PonteWeb: ObservableObject {
         ilhaRecolhida = false
         // Aba ativa volta a poder tocar (Music/Shorts).
         webAbaAtiva?.setAllMediaPlaybackSuspended(false, completionHandler: nil)
-        // Music que tocava antes do vídeo volta — exceto com
-        // Shorts em foco (áudio duplo não; aí fica pausada).
-        if musicTocavaAntesDoVideo, abaAtiva != .shorts,
-           let music = webs[AbaApp.music.rawValue] {
-            music.setAllMediaPlaybackSuspended(false, completionHandler: nil)
-            music.evaluateJavaScript(
-                "(()=>{const v=document.querySelector('video');if(v)v.play()})()",
-                completionHandler: nil)
-        }
-        musicTocavaAntesDoVideo = false
+        retomarMusicSeTocava()
         deslocamentoArrastoPlayer = 0
         arrastandoPlayer = false
         withAnimation(springIlha()) {
@@ -619,7 +664,7 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
             ponte.ilhaRecolhida ? 1 : 0) == 1
         if recolhe != ponte.ilhaRecolhida {
             deltaAcumulado = 0
-            withAnimation(springIlha()) {
+            withAnimation(springLiquidIlha(recolhida: recolhe)) {
                 ponte.ilhaRecolhida = recolhe
             }
         }
@@ -916,12 +961,14 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
         guard emFoco || chave == AbaApp.inicio.rawValue, let ponte else { return }
         AtualizadorOTA.registrarFalha("processo web terminou")
         if ponte.recarregouAposCrash.contains(chave) {
+            // Teto: 2º crash NUNCA recarrega sozinho, nem a Home
+            // fora de foco (antes removia a marca e recarregava,
+            // crash->reload em loop sem teto). A marca fica até
+            // um didFinish ou o retry manual limpar; fora de foco
+            // não mostra alerta por cima de outra aba.
             if emFoco {
                 ponte.erroCargaChave = chave
                 ponte.erroCarga = "A página travou duas vezes. Toque em tentar de novo."
-            } else {
-                ponte.recarregouAposCrash.remove(chave)
-                webView.reload()
             }
         } else {
             ponte.recarregouAposCrash.insert(chave)

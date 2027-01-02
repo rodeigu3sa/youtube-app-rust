@@ -120,10 +120,11 @@
   :root{
     --jaci-bg:#ffffff; --jaci-texto:#0f0f0f; --jaci-sec:#606060;
     --jaci-chip:#f2f2f2; --jaci-selecionado:#f2f2f2; --jaci-linha:rgba(0,0,0,.08);
-    /* Vidro JS = variante Safari declarada (B55): altura 62/raio 31
-       espelham os tokens Rust (vidro.rs); transparência .72 é própria
-       do Safari (legibilidade sobre o feed), não o .5 do app. */
-    --jaci-vidro:rgba(255,255,255,${cfgNum(CFG.transparencia, .72)}); --jaci-vidro-borda:rgba(0,0,0,.07);
+    /* Vidro JS: altura 62/raio 31 e alpha claro .72 são tokens Rust
+       (vidro.rs) injetados pela casca; fallback do Safari avulso é o
+       mesmo .72. Alpha CSS .72 não é o slider de transparência .5
+       do glassEffect nativo — são parâmetros diferentes. */
+    --jaci-vidro:rgba(255,255,255,${cfgNum(CFG.transparenciaJS, .72)}); --jaci-vidro-borda:rgba(0,0,0,.07);
     --jaci-vidro-altura:${cfgNum(CFG.vidroAltura, 62)}px; --jaci-vidro-raio:${cfgNum(CFG.vidroRaio, 31)}px;
     --jaci-topo:env(safe-area-inset-top,0px); --jaci-base:env(safe-area-inset-bottom,0px);
     --jaci-cabecalho:52px; --jaci-feeds:48px;
@@ -397,7 +398,7 @@
     chromeMontado = true;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci OTA v18 ✓');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v19 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);

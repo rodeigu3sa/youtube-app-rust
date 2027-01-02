@@ -54,9 +54,11 @@ const char *jaci_user_agent(void);
 
 /// Tokens do núcleo (códigos nomeados, sem mágica): movimento,
 /// vidro, miniplayer, springs, limiares, tetos LRU, breaker OTA,
-/// timeouts PiP/download/login, liquid-rust preset clear
-/// documentado (refraction/depth/dispersion/frost/splay/light —
-/// sem knob no glassEffect, ver vidro.rs) e chips/toque.
+/// timeouts PiP/download/login, liquid-rust (ópticos do preset
+/// clear documentados — refraction/depth/dispersion/frost/splay/
+/// light sem knob no glassEffect; dimming e springs expandir/
+/// colapsar consumidos pela casca, ver vidro.rs), chips/toque e
+/// alpha do vidro JS injetado no script-layout.
 /// 0-6 são os tokens de vidro originais (jaci_vidro = jaci_token).
 enum {
     TOKEN_VIDRO_RAIO_ILHA = 0,
@@ -160,7 +162,8 @@ enum {
     TOKEN_ILHA_DELTA_EXPANDE = 98,
     TOKEN_CHIPS_PADDING_HORIZONTAL = 99,
     TOKEN_TOQUE_ALTURA_MINIMA = 100,
-    TOKEN_CHIP_PADDING_HORIZONTAL = 101
+    TOKEN_CHIP_PADDING_HORIZONTAL = 101,
+    TOKEN_VIDRO_ALPHA_JS = 102
 };
 /// Aliases antigos de vidro (mesmos códigos).
 enum {

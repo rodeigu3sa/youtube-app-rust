@@ -25,10 +25,8 @@ enum AtualizadorOTA {
     /// Versão dos scripts embutidos (fonte única no núcleo Rust).
     static let versaoEmbutida = Int(jaci_versao_embutida())
     static let permitidos: Set<String> = ["script-layout.js", "script-player.js", "filtros.txt"]
-    /// Limites do breaker vêm dos tokens Rust (decisão também).
-    private static var limiteAberturasSemSaude: Int {
-        Int(jaci_token(TOKEN_OTA_BREAKER_ABERTURAS))
-    }
+    /// Limite de falhas do breaker pro status (token Rust; a
+    /// decisão de bloquear, aberturas inclusas, é do núcleo).
     private static var limiteFalhas: Int { Int(jaci_token(TOKEN_OTA_BREAKER_FALHAS)) }
 
     static var pasta: URL {

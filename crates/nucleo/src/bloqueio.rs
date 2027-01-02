@@ -97,16 +97,27 @@ fn seletor_valido(seletor: &str) -> bool {
         return false;
     }
     // Denylist: seletor que apaga a página inteira nunca entra,
-    // venha de onde vier — html/body/* como primeiro composto,
-    // :root em qualquer composto e as formas funcionais que
-    // escondem a raiz (:is(body), :where(html), :has(body),
-    // :is(*), :not(...) com raiz dentro também fora: simples e
-    // seguro, nosso uso legítimo é classe/elemento de anúncio).
-    let compacto: String = seletor
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_lowercase();
+    // venha de onde vier — html/body em qualquer composto (alvo ou
+    // ancestral: `div body`, `:where(html body)`,
+    // `:is(.ad, html *)`), * como primeiro composto, :root em
+    // qualquer composto e as formas funcionais que escondem a
+    // raiz (:is(body), :where(html), :has(body), :is(*),
+    // :not(...) com raiz dentro também fora: simples e seguro,
+    // nosso uso legítimo é classe/elemento de anúncio).
+    // Espaço é combinador descendente e NÃO some na compactação
+    // (remover fundia `html body` em `htmlbody` e furava a lista):
+    // só colapsa pra um espaço separando compostos.
+    let mut compacto = String::with_capacity(seletor.len());
+    for c in seletor.chars() {
+        if c.is_whitespace() {
+            if !compacto.ends_with(' ') {
+                compacto.push(' ');
+            }
+        } else {
+            compacto.push(c);
+        }
+    }
+    let compacto = compacto.to_ascii_lowercase();
     if compacto.contains(":root") {
         return false;
     }
@@ -132,10 +143,10 @@ fn seletor_valido(seletor: &str) -> bool {
                     _ => {}
                 }
             }
-            for composto in dentro[..fim].split([',', '>', '+', '~']) {
+            for composto in dentro[..fim].split([',', '>', '+', '~', ' ']) {
                 let base = composto
-                    .trim_start_matches(['>', '+', '~'])
-                    .split(['.', '#', '[', ':'])
+                    .trim_start_matches(['>', '+', '~', ' '])
+                    .split(['.', '#', '[', ':', '(', ')'])
                     .next()
                     .unwrap_or("");
                 if matches!(base, "html" | "body" | "*") || composto.starts_with(":root") {
@@ -145,17 +156,23 @@ fn seletor_valido(seletor: &str) -> bool {
             resto = dentro;
         }
     }
-    for parte in seletor.split(',') {
-        let primeiro = parte
-            .trim()
+    // Fora das funcionais também: html/body em qualquer composto
+    // (`div body` casa o body; `.ad html` idem) e * abrindo
+    // qualquer parte da lista. `div *.ad` segue válido: *
+    // restrito por ancestral+classe não apaga a página.
+    for parte in compacto.split(',') {
+        for (indice, composto) in parte
             .split([' ', '>', '+', '~'])
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        let base = primeiro.split(['.', '#', '[', ':']).next().unwrap_or("");
-        if matches!(base, "html" | "body" | "*") {
-            return false;
+            .filter(|c| !c.is_empty())
+            .enumerate()
+        {
+            let base = composto
+                .split(['.', '#', '[', ':', '(', ')'])
+                .next()
+                .unwrap_or("");
+            if matches!(base, "html" | "body") || (indice == 0 && base == "*") {
+                return false;
+            }
         }
     }
     let minusculo = seletor.to_ascii_lowercase();
@@ -541,11 +558,26 @@ site-ruim##.ad\n";
             "div:has(> body)",
             ":not(body)",
             "body.jaci",
+            // Descendente dentro de funcional (rodada 3): espaço
+            // é combinador, não some — `html body` casa o body e
+            // `html *` casa tudo que está na página.
+            ":where(html body)",
+            ":is(.ad, html *)",
+            ":where(html>body)",
+            ":is(.ad, div body)",
+            ":has(html *)",
+            // Descendente fora de funcional também.
+            "div body",
+            ".ad html",
+            "html *",
         ] {
             assert!(!seletor_valido(seletor), "{seletor}");
         }
         assert!(seletor_valido(":is(.ad-container, .promo)"));
         assert!(seletor_valido("ytm-ad-slot-renderer:has(.badge)"));
+        assert!(seletor_valido("div *.ad"));
+        assert!(seletor_valido(".body-ad"));
+        assert!(seletor_valido("[aria-label=\"body\"]"));
     }
 
     #[test]

@@ -5,20 +5,30 @@
 //! preset `clear` publicado: refraction 70, depth 30, dispersion 20,
 //! frost 6, splay 20, light 40%; squircle smoothing 60%; limiar
 //! adaptativo ~180 pt; springs do modelo Apple em duration/bounce
-//! (expandir 0,5/0,2, colapsar 0,35/0,0). Esses parâmetros ópticos
-//! NÃO têm knob no `glassEffect` do iOS 26+ — quem renderiza é o
-//! sistema; aqui eles são tokens documentados/declarados (preset
-//! clear vira `.clear` + dimming na casca), nunca fingimos refração
-//! própria. Sem wgpu: WKWebView não entrega textura do backdrop e
-//! snapshot por frame seria pesado/lento (provado no mapa).
+//! (expandir 0,5/0,2, colapsar 0,35/0,0). Os parâmetros ópticos
+//! (refraction/depth/dispersion/frost/splay/light, smoothing,
+//! limiar adaptativo, spacing de referência) NÃO têm knob no
+//! `glassEffect` do iOS 26+ — quem renderiza é o sistema; aqui
+//! eles são tokens documentados/declarados, nunca fingimos
+//! refração própria. O que a casca consome de verdade: preset
+//! clear como `.clear` + dimming (token 82) nos botões sobre o
+//! vídeo do player, e os springs liquid expandir/colapsar na
+//! ilha (tokens 74-77, convertidos abaixo). Sem wgpu: WKWebView
+//! não entrega textura do backdrop e snapshot por frame seria
+//! pesado/lento (provado no mapa).
 //!
 //! Conversão spring declarada (aproximação, medir no aparelho):
 //! `response ≈ duration` e `dampingFraction ≈ 1 - bounce`
 //! (bounce 0 = criticamente amortecido, 0,2 ≈ 0,8). Não é a
-//! fórmula interna da Apple; as animações atuais seguem nos tokens
-//! response/damping já provados, duration/bounce ficam como
-//! referência liquid-rust convertível por `spring_resposta` /
-//! `spring_amortecimento`.
+//! fórmula interna da Apple. Ilha expandir/colapsar usa os
+//! tokens liquid via `spring_resposta`/`spring_amortecimento`;
+//! aba/player seguem nos tokens response/damping já provados
+//! (7-10), sem misturar os dois modelos na mesma animação.
+//!
+//! Alpha do vidro JS (token 102, 0,72) é outra coisa que a
+//! transparência 0,5: é a opacidade CSS do fundo claro da barra
+//! de vidro no script-layout, injetada pela casca como
+//! `transparenciaJS` (fallback do Safari avulso é o mesmo 0,72).
 pub const RAIO_ILHA: f64 = 31.0;
 pub const ALTURA_ILHA: f64 = 62.0;
 pub const TRANSPARENCIA: f64 = 0.5; // slider iOS 27: 0 claro, 1 tingido
@@ -149,13 +159,15 @@ pub fn token(codigo: i32) -> Option<f64> {
         99 => (12.0, 0.0, 200.0, 12.0), // padding horizontal linha chips
         100 => (44.0, 0.0, 200.0, 44.0), // altura mínima de toque
         101 => (14.0, 0.0, 200.0, 14.0), // padding horizontal chip
+        // Alpha CSS do vidro claro no JS (injetado, ver topo).
+        102 => (0.72, 0.0, 1.0, 0.72), // vidro JS: alpha fundo claro
         _ => return None,
     };
     Some(valor_seguro(valor, min, max, padrao))
 }
 
 /// Maior código de token válido (testes de tabela varrem 0..=este).
-pub const TOKEN_MAXIMO: i32 = 101;
+pub const TOKEN_MAXIMO: i32 = 102;
 
 pub fn valor_seguro(valor: f64, min: f64, max: f64, padrao: f64) -> f64 {
     if valor.is_finite() && min.is_finite() && max.is_finite() && min <= max {
@@ -210,6 +222,7 @@ mod testes {
         assert_eq!(token(30), Some(3.0));
         assert_eq!(token(68), Some(70.0)); // refraction preset clear
         assert_eq!(token(73), Some(40.0)); // light %
+        assert_eq!(token(102), Some(0.72)); // alpha vidro JS injetado
         assert_eq!(valor_seguro(f64::NAN, 0.0, 1.0, 0.5), 0.5);
         assert_eq!(valor_seguro(f64::INFINITY, 0.0, 1.0, 0.5), 0.5);
         assert_eq!(valor_seguro(7.0, 0.0, 1.0, 0.5), 1.0);

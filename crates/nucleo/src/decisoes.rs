@@ -18,18 +18,38 @@ pub fn gesto_minimiza(dy: f64, projecao: f64, cancelado: bool) -> bool {
     (dy.is_finite() && dy > tok(12, 90.0)) || (projecao.is_finite() && projecao > tok(13, 180.0))
 }
 
-/// Clamp de um eixo: NaN/infinito viram o limite mais próximo de
-/// zero dentro da faixa; faixa invertida é normalizada.
+/// Clamp de um eixo saneado: valor NaN/infinito vira o limite
+/// mais próximo de zero dentro da faixa; faixa invertida é
+/// normalizada; limite NaN é ilimitado naquele lado (nunca
+/// panic do `f64::clamp`, que exige limites não-NaN) e o
+/// resultado é sempre finito pra casca desenhar.
 pub fn clamp_eixo(valor: f64, minimo: f64, maximo: f64) -> f64 {
+    let minimo = if minimo.is_nan() {
+        f64::NEG_INFINITY
+    } else {
+        minimo
+    };
+    let maximo = if maximo.is_nan() {
+        f64::INFINITY
+    } else {
+        maximo
+    };
     let (minimo, maximo) = if minimo <= maximo {
         (minimo, maximo)
     } else {
         (maximo, minimo)
     };
-    if !valor.is_finite() {
-        return 0.0_f64.clamp(minimo, maximo);
+    let resultado = if valor.is_finite() {
+        valor.clamp(minimo, maximo)
+    } else {
+        0.0_f64.clamp(minimo, maximo)
+    };
+    // Faixa só de infinito (ex.: [inf, inf]) não vira offset inf.
+    if resultado.is_finite() {
+        resultado
+    } else {
+        0.0
     }
-    valor.clamp(minimo, maximo)
 }
 
 /// Clamp do miniplayer arrastável: x ∈ [-(W-folgaL), 0],
@@ -179,7 +199,18 @@ mod testes {
         // (x trava em 0, y empurrado pra folga), faixa não inverte.
         assert_eq!(mini_clamp(-10.0, -10.0, 200.0, 300.0), (0.0, 20.0));
         assert_eq!(mini_clamp(f64::NAN, f64::NAN, 402.0, 874.0), (0.0, 0.0));
-        assert_eq!(clamp_eixo(5.0, 10.0, 0.0), 5.0); // faixa invertida
+        // Faixa invertida normaliza.
+        assert_eq!(clamp_eixo(5.0, 10.0, 0.0), 5.0);
+        // Limite NaN é ilimitado naquele lado, sem panic e com
+        // resultado finito (f64::clamp panica com limite NaN).
+        assert_eq!(clamp_eixo(5.0, f64::NAN, 10.0), 5.0);
+        assert_eq!(clamp_eixo(15.0, f64::NAN, 10.0), 10.0);
+        assert_eq!(clamp_eixo(-5.0, 0.0, f64::NAN), 0.0);
+        assert_eq!(clamp_eixo(5.0, f64::NAN, f64::NAN), 5.0);
+        assert_eq!(clamp_eixo(f64::NAN, f64::NAN, f64::NAN), 0.0);
+        assert!(clamp_eixo(5.0, f64::INFINITY, f64::INFINITY).is_finite());
+        let (x, y) = mini_clamp(f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+        assert!(x.is_finite() && y.is_finite());
     }
 
     #[test]

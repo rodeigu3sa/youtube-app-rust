@@ -18,7 +18,7 @@
 
   // Diagnóstico sanitizado (sem token/cookie): a casca lê e mostra.
   var diag = window.__jaciDiag = {
-    script: 18, login: null, spaNavegacoes: 0, anunciosPulados: 0,
+    script: 19, login: null, spaNavegacoes: 0, anunciosPulados: 0,
     qualidadeAlvo: null, qualidadeReal: null, qualidadeApi: null,
     videoAltura: 0, sponsorPulos: 0, qualidadeDesistiu: false,
     sponsorSegmentos: 0, ultimoErro: null

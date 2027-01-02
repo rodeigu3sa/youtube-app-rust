@@ -188,6 +188,9 @@ final class GerenciadorDownloads: ObservableObject {
 
     func pedirOpcoes(da web: WKWebView) {
         guard !ocupado, !buscandoOpcoes else { aviso = "Já tem um download em andamento."; return }
+        // Erro de validação da folha anterior não reaparece na
+        // próxima abertura de opções.
+        erroValidacao = nil
         buscandoOpcoes = true
         geracaoOpcoes += 1
         let geracao = geracaoOpcoes
@@ -783,8 +786,11 @@ struct FolhaQualidade: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancelar") { gerenciador.mostrandoFolha = false }
-                        .frame(minHeight: 44)
+                    Button("Cancelar") {
+                        gerenciador.erroValidacao = nil
+                        gerenciador.mostrandoFolha = false
+                    }
+                    .frame(minHeight: 44)
                 }
             }
         }
