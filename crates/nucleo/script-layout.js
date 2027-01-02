@@ -46,6 +46,7 @@
     podcasts: '/podcasts',
     mais: '/feed/trending',
     notificacoes: '/feed/notifications',
+    entrar: 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F',
     enviarVideo: 'https://studio.youtube.com/upload',
     aoVivoStudio: 'https://studio.youtube.com/live',
   };
@@ -159,8 +160,8 @@
   .jaci-aba.jaci-ativo{ background:rgba(0,0,0,.055); }
   html[data-jaci-rota="shorts"] .jaci-aba.jaci-ativo{ background:rgba(255,255,255,.20); }
   .jaci-aba.jaci-ativo svg.jaci-preenchido{ fill:currentColor; }
-  .jaci-avatar{ width:27px; height:27px; border-radius:50%; object-fit:cover; display:block; background:#d9d9d9; }
-  .jaci-aba.jaci-ativo .jaci-avatar{ box-shadow:0 0 0 1.6px currentColor; }
+  .jaci-entrar{font-size:14px;font-weight:600;color:#065fd4;text-decoration:none;padding:6px 10px;border:1px solid #d9d9d9;border-radius:999px} .jaci-avatar{ width:27px; height:27px; border-radius:50%; object-fit:cover; display:block; background:#d9d9d9; }
+  .jaci-aba.jaci-ativo .jaci-entrar{font-size:14px;font-weight:600;color:#065fd4;text-decoration:none;padding:6px 10px;border:1px solid #d9d9d9;border-radius:999px} .jaci-avatar{ box-shadow:0 0 0 1.6px currentColor; }
 
   /* folha do botão + (Criar) */
   #jaci-folha-fundo{ position:fixed; inset:0; z-index:2147483002; background:rgba(0,0,0,.32); display:none; }
@@ -296,6 +297,7 @@
         </a>
         <a class="jaci-icone-topo" href="${ROTAS.notificacoes}" aria-label="Mensagens">${icone.mensagens}<span class="jaci-badge" id="jaci-badge-msg" hidden></span></a>
         <a class="jaci-icone-topo" href="${ROTAS.notificacoes}" aria-label="Notificações">${icone.sino}<span class="jaci-badge" id="jaci-badge-sino" hidden></span></a>
+        <a class="jaci-entrar" href="${ROTAS.entrar}">Entrar</a>
         <button class="jaci-icone-topo" id="jaci-busca" type="button" aria-label="Pesquisar">${icone.busca}</button>`);
       document.body.appendChild(cab);
       cab.querySelector('#jaci-busca').addEventListener('click', () => {
