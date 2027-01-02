@@ -3,8 +3,14 @@
 //! Ed25519 do manifesto + hash SHA-256 de cada arquivo. Chave pública
 //! nossa embutida; chave privada nunca sai da máquina do Anderson.
 
+use crate::vidro::token;
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
+
+/// Versão dos scripts embutidos neste binário (= pacote OTA v18).
+/// Fonte única: casca (versaoEmbutida), selo/diag JS e manifesto
+/// do repositório têm que bater com este número (teste abaixo).
+pub const VERSAO_EMBUTIDA: i32 = 18;
 
 /// Chave pública OTA embutida (privada fora do repositório, com a Jaci).
 pub const CHAVE_PUBLICA: [u8; 32] = [
@@ -90,6 +96,75 @@ pub fn versao_manifesto(manifesto: &[u8]) -> u64 {
         .unwrap_or(0)
 }
 
+/// Decisão de instalação do manifesto baixado (regra no Rust):
+/// 0 recusar, 1 instalar versão nova, 2 reparar a mesma versão.
+/// Sem downgrade, bloqueada não volta, mesma versão só com reparo.
+pub fn decisao_instalar(
+    versao_manifesto: i32,
+    versao_instalada: i32,
+    versao_embutida: i32,
+    bloqueada: bool,
+    precisa_reparo: bool,
+) -> i32 {
+    let maxima = token(48).unwrap_or(9_999.0) as i32;
+    if !(1..=maxima).contains(&versao_manifesto) || versao_manifesto < versao_embutida || bloqueada
+    {
+        return 0;
+    }
+    if versao_manifesto > versao_instalada {
+        1
+    } else if versao_manifesto == versao_instalada && precisa_reparo {
+        2
+    } else {
+        0
+    }
+}
+
+/// Circuit-breaker: bloqueia DEPOIS de `limite` aberturas sem
+/// confirmação de saúde — a 3ª abertura ainda usa o pacote, o
+/// bloqueio vale da 4ª em diante (antes bloqueava na 3ª, antes
+/// de usar, e o pacote só tinha 2 chances). Falhas seguidas
+/// bloqueiam ao atingir o limite de falhas.
+pub fn breaker_bloqueia(tentativas_incluindo_atual: i32, falhas_seguidas: i32) -> bool {
+    let limite_aberturas = token(30).unwrap_or(3.0) as i32;
+    let limite_falhas = token(31).unwrap_or(2.0) as i32;
+    tentativas_incluindo_atual > limite_aberturas || falhas_seguidas >= limite_falhas
+}
+
+/// Escolha do pacote local (tudo-ou-nada por pasta, hash já
+/// revalidado pela casca): 0 embutido, 1 instalada, 2 anterior,
+/// 3 legado. OTA mais velho que o embutido nunca rebaixa;
+/// bloqueada/incompleta cai pra anterior, depois legado (só se a
+/// instalada não foi bloqueada), depois embutido.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "entradas da escolha OTA são flags simples da fronteira"
+)]
+pub fn escolher_pacote(
+    instalada: i32,
+    anterior: i32,
+    embutida: i32,
+    instalada_bloqueada: bool,
+    instalada_completa: bool,
+    anterior_bloqueada: bool,
+    anterior_completa: bool,
+    legado_completo: bool,
+) -> i32 {
+    if instalada < embutida {
+        return 0;
+    }
+    if !instalada_bloqueada && instalada_completa {
+        return 1;
+    }
+    if anterior >= embutida && anterior != instalada && !anterior_bloqueada && anterior_completa {
+        return 2;
+    }
+    if !instalada_bloqueada && legado_completo {
+        return 3;
+    }
+    0
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -110,7 +185,7 @@ mod testes {
         let manifesto = include_bytes!("../../../ota/manifest.json");
         let assinatura = include_str!("../../../ota/manifest.sig");
         assert!(manifesto_baixado_valido(manifesto, assinatura));
-        assert!(versao_manifesto(manifesto) >= 17);
+        assert_eq!(versao_manifesto(manifesto), VERSAO_EMBUTIDA as u64);
         // Coerência do pacote: hash de cada arquivo do manifesto é
         // o hash do arquivo em ota/ (manifesto velho não passa).
         let json: serde_json::Value = serde_json::from_slice(manifesto).unwrap();
@@ -147,5 +222,47 @@ mod testes {
     fn hash_e_prefixo() {
         assert_eq!(hash_hex(b"").len(), 64);
         assert_eq!(prefixo_sponsorblock("dQw4w9WgXcQ").len(), 4);
+    }
+    #[test]
+    fn decisao_ota_e_breaker_tabela() {
+        // Instalar nova / reparar mesma / recusar o resto.
+        assert_eq!(decisao_instalar(19, 18, 18, false, false), 1);
+        assert_eq!(decisao_instalar(18, 18, 18, false, true), 2);
+        assert_eq!(decisao_instalar(18, 18, 18, false, false), 0);
+        assert_eq!(decisao_instalar(17, 18, 18, false, true), 0); // downgrade
+        assert_eq!(decisao_instalar(19, 18, 18, true, false), 0); // bloqueada
+        assert_eq!(decisao_instalar(0, 0, 18, false, false), 0);
+        assert_eq!(decisao_instalar(10_000, 18, 18, false, false), 0);
+        // Breaker: 3 aberturas sem saúde ainda usam; bloqueia na 4ª.
+        assert!(!breaker_bloqueia(1, 0));
+        assert!(!breaker_bloqueia(3, 0));
+        assert!(breaker_bloqueia(4, 0));
+        assert!(!breaker_bloqueia(0, 1));
+        assert!(breaker_bloqueia(0, 2));
+        // Escolha do pacote local.
+        assert_eq!(
+            escolher_pacote(18, 0, 18, false, true, false, false, false),
+            1
+        );
+        assert_eq!(
+            escolher_pacote(18, 17, 18, true, true, false, true, true),
+            0
+        );
+        assert_eq!(
+            escolher_pacote(19, 18, 18, true, true, false, true, false),
+            2
+        );
+        assert_eq!(
+            escolher_pacote(19, 18, 18, false, false, false, false, true),
+            3
+        );
+        assert_eq!(
+            escolher_pacote(17, 0, 18, false, true, false, false, true),
+            0
+        );
+        assert_eq!(
+            escolher_pacote(19, 19, 18, true, true, false, true, false),
+            0
+        );
     }
 }

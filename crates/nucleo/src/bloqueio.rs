@@ -96,8 +96,55 @@ fn seletor_valido(seletor: &str) -> bool {
     if seletor.is_empty() || seletor.len() > 512 {
         return false;
     }
-    // Denylist: seletor que apaga a página inteira (html/body/*,
-    // inclusive como primeiro composto) nunca entra, venha de onde vier.
+    // Denylist: seletor que apaga a página inteira nunca entra,
+    // venha de onde vier — html/body/* como primeiro composto,
+    // :root em qualquer composto e as formas funcionais que
+    // escondem a raiz (:is(body), :where(html), :has(body),
+    // :is(*), :not(...) com raiz dentro também fora: simples e
+    // seguro, nosso uso legítimo é classe/elemento de anúncio).
+    let compacto: String = seletor
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if compacto.contains(":root") {
+        return false;
+    }
+    for funcao in [":is(", ":where(", ":has(", ":not(", ":matches("] {
+        let mut resto = compacto.as_str();
+        while let Some(posicao) = resto.find(funcao) {
+            let dentro = &resto[posicao + funcao.len()..];
+            // Argumento inteiro até fechar o parêntese (aninhado
+            // conta): cada composto separado por ,/>/+/~ é
+            // conferido, não só o primeiro.
+            let mut profundidade = 1i32;
+            let mut fim = dentro.len();
+            for (i, c) in dentro.char_indices() {
+                match c {
+                    '(' => profundidade += 1,
+                    ')' => {
+                        profundidade -= 1;
+                        if profundidade == 0 {
+                            fim = i;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for composto in dentro[..fim].split([',', '>', '+', '~']) {
+                let base = composto
+                    .trim_start_matches(['>', '+', '~'])
+                    .split(['.', '#', '[', ':'])
+                    .next()
+                    .unwrap_or("");
+                if matches!(base, "html" | "body" | "*") || composto.starts_with(":root") {
+                    return false;
+                }
+            }
+            resto = dentro;
+        }
+    }
     for parte in seletor.split(',') {
         let primeiro = parte
             .trim()
@@ -188,12 +235,18 @@ fn validar_linha(bruta: &str) -> Option<Regra> {
         let protegido_inteiro = ["youtube.com", "googlevideo.com"]
             .iter()
             .any(|d| dominio_minusculo == *d || dominio_minusculo.ends_with(&format!(".{d}")));
-        if protegido_inteiro && caminho.is_none() {
+        // Caminho genérico em domínio protegido é o domínio
+        // inteiro disfarçado: /* (caminho "*"), /*..., *?query e
+        // qualquer caminho que começa com curinga bloqueia tudo
+        // ou quase tudo (vídeo/login) — fora. Caminho específico
+        // de anúncio (pagead/, api/stats/ads) continua valendo.
+        let caminho_generico = caminho.as_deref().is_some_and(|c| c.starts_with('*'));
+        if protegido_inteiro && (caminho.is_none() || caminho_generico) {
             return None;
         }
         if dominio_minusculo == "accounts.google.com"
             || dominio_minusculo.ends_with(".accounts.google.com")
-            || (dominio_minusculo == "google.com" && caminho.is_none())
+            || (dominio_minusculo == "google.com" && (caminho.is_none() || caminho_generico))
         {
             return None;
         }
@@ -471,6 +524,28 @@ site-ruim##.ad\n";
         // Âncora de fronteira em caminho sem barra final.
         let json2 = regras_webkit_de("||youtube.com/api/stats/ads^\n");
         assert!(json2.contains(r"ads([/?#]|$)"), "{json2}");
+        // /* em protegido = domínio inteiro disfarçado: fora.
+        let json3 = regras_webkit_de(
+            "||youtube.com/*^\n||googlevideo.com/*^\n||google.com/*^\n\
+             ||youtube.com/pagead/^\n",
+        );
+        let regras3: Vec<serde_json::Value> = serde_json::from_str(&json3).unwrap();
+        assert_eq!(regras3.len(), 1, "{json3}"); // só pagead
+                                                 // Seletores que escondem a raiz em forma funcional: fora.
+        for seletor in [
+            ":root",
+            ":is(body)",
+            ":where(html)",
+            "html:has(body)",
+            ":is(*)",
+            "div:has(> body)",
+            ":not(body)",
+            "body.jaci",
+        ] {
+            assert!(!seletor_valido(seletor), "{seletor}");
+        }
+        assert!(seletor_valido(":is(.ad-container, .promo)"));
+        assert!(seletor_valido("ytm-ad-slot-renderer:has(.badge)"));
     }
 
     #[test]

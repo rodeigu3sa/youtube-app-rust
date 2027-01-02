@@ -29,6 +29,9 @@ struct OpcaoDownload: Decodable, Identifiable {
     let soAudio: Bool
     let tamanhoBytes: Int64
     let urlAudio: String?
+    let audioPadrao: Bool?
+    let nomeTrilha: String?
+    let idiomaTrilha: String?
     var id: String { "\(itag)-\(altura ?? 0)-\(tamanhoBytes)-\(url.hashValue)" }
     var extensaoFinal: String { extensao ?? (soAudio ? "m4a" : "mp4") }
     var tamanhoTexto: String {
@@ -56,6 +59,9 @@ final class GerenciadorDownloads: ObservableObject {
     @Published var progresso: Double?
     @Published var arquivoPronto: URL?
     @Published var aviso: String?
+    /// Erro de validação visível DENTRO da folha de qualidade
+    /// (aviso atrás da folha aberta era clique morto).
+    @Published var erroValidacao: String?
     private var ultimoMotivo = ""
     @Published private(set) var buscandoOpcoes = false
     private var geracaoProgresso = 0
@@ -74,14 +80,15 @@ final class GerenciadorDownloads: ObservableObject {
     /// total, em vez do padrão que espera quase pra sempre.
     private lazy var sessao: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 1_800
+        config.timeoutIntervalForRequest = jaci_token(TOKEN_TIMEOUT_DOWNLOAD_PEDIDO_S)
+        config.timeoutIntervalForResource = jaci_token(TOKEN_TIMEOUT_DOWNLOAD_RECURSO_S)
         config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }()
 
     private static func urlConfiavel(_ texto: String) -> URL? {
         guard let url = URL(string: texto), url.scheme == "https",
+              url.port == nil || url.port == 443,
               url.host == "googlevideo.com" || url.host?.hasSuffix(".googlevideo.com") == true
         else { return nil }
         return url
@@ -149,7 +156,7 @@ final class GerenciadorDownloads: ObservableObject {
         let livre = (try? pasta.resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage ?? 0
-        let margem: Int64 = 50 * 1_024 * 1_024
+        let margem = Int64(jaci_token(TOKEN_DOWNLOAD_MARGEM_ESPACO))
         guard livre > min(bytes, Int64.max / 2) + margem else {
             throw NSError(domain: "download", code: 5, userInfo: [
                 NSLocalizedDescriptionKey:
@@ -285,7 +292,7 @@ final class GerenciadorDownloads: ObservableObject {
             guard let url = componentes.url else { tentar(i + 1); return }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
-            req.timeoutInterval = 15 // B19: sem esperar pra sempre
+            req.timeoutInterval = jaci_token(TOKEN_TIMEOUT_DOWNLOAD_INNERTUBE_S)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             // Chave em header, não na URL (não vaza em log/diag).
             if !chave.isEmpty {
@@ -329,6 +336,15 @@ final class GerenciadorDownloads: ObservableObject {
                     guard geracao == self.geracaoOpcoes,
                           Self.idVideo(de: web?.url) == id else {
                         self.buscandoOpcoes = false
+                        return
+                    }
+                    // Resposta InnerTube só vale se é DESTE vídeo:
+                    // videoId divergente/ausente tenta o próximo cliente.
+                    let objeto = try? JSONSerialization.jsonObject(with: dados)
+                    let detalhes = (objeto as? [String: Any])?["videoDetails"]
+                        as? [String: Any]
+                    guard detalhes?["videoId"] as? String == id else {
+                        tentar(i + 1)
                         return
                     }
                     let motivo = textoDoNucleo { jaci_motivo_sem_opcoes(texto, $0) }
@@ -377,7 +393,7 @@ final class GerenciadorDownloads: ObservableObject {
         _ url: URL, extensao: String, aoProgredir: @escaping (Double) -> Void
     ) async throws -> URL {
         var pedido = URLRequest(url: url)
-        pedido.timeoutInterval = 30
+        pedido.timeoutInterval = jaci_token(TOKEN_TIMEOUT_DOWNLOAD_PEDIDO_S)
         // Caixa local desta tarefa (vídeo e áudio em paralelo não
         // se misturam): a completion roda fora da MainActor e só
         // toca FileManager + a continuação guardada aqui.
@@ -504,6 +520,9 @@ final class GerenciadorDownloads: ObservableObject {
             aviso = "URL de download não confiável."
             return
         }
+        arquivoPronto = nil
+        aviso = nil
+        erroValidacao = nil
         geracaoProgresso += 1; let geracao = geracaoProgresso
         progresso = 0
         canceladoPeloUsuario = false
@@ -532,7 +551,7 @@ final class GerenciadorDownloads: ObservableObject {
         let f = Fracoes()
         func avancar() {
             guard geracao == geracaoProgresso, progresso != nil else { return }
-            progresso = (f.video + f.audio) * 0.45
+            progresso = (f.video + f.audio) * jaci_token(TOKEN_DOWNLOAD_PROGRESSO_PESO)
         }
         let tarefaVideo = Task {
             try await baixarArquivo(uv, extensao: "mp4") { fracao in
@@ -581,7 +600,7 @@ final class GerenciadorDownloads: ObservableObject {
         // Swift importa o 2º parâmetro C com rótulo: otherRange:.
         let intersecao = CMTimeRangeGetIntersection(faixaVideo, otherRange: faixaAudio)
         guard intersecao.duration.isValid, intersecao.duration.isNumeric,
-              intersecao.duration.seconds > 0.5 else {
+              intersecao.duration.seconds > jaci_token(TOKEN_MUX_INTERSECAO_MINIMA_S) else {
             throw NSError(domain: "mux", code: 6, userInfo: [
                 NSLocalizedDescriptionKey:
                     "trilhas sem trecho comum aproveitável; tente áudio ou 360p progressivo"])
@@ -608,19 +627,29 @@ final class GerenciadorDownloads: ObservableObject {
         final class EstadoExport { var estourouTempo = false }
         let estado = EstadoExport()
         let vigia = Task { @MainActor in
-            let limite = Date().addingTimeInterval(600)
+            let limite = Date().addingTimeInterval(jaci_token(TOKEN_TIMEOUT_MUX_S))
             // .unknown (antes de começar) continua vigiando.
             while exp.status == .exporting || exp.status == .waiting
                 || exp.status == .unknown {
+                // Cancelar na janela do mux: mesmo se o toque
+                // caiu antes de exportacaoAtual existir, a vigia
+                // cancela o export em andamento.
+                if canceladoPeloUsuario || Task.isCancelled {
+                    exp.cancelExport()
+                    break
+                }
                 if Date() > limite {
                     estado.estourouTempo = true
                     exp.cancelExport()
                     break
                 }
                 if geracao == geracaoProgresso, progresso != nil {
-                    progresso = 0.9 + Double(exp.progress) * 0.1
+                    progresso = jaci_token(TOKEN_DOWNLOAD_PROGRESSO_MUX_INICIO)
+                        + Double(exp.progress)
+                        * (1 - jaci_token(TOKEN_DOWNLOAD_PROGRESSO_MUX_INICIO))
                 }
-                try? await Task.sleep(nanoseconds: 200_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(
+                        jaci_token(TOKEN_MUX_POLLING_MS) * 1_000_000))
             }
         }
         await exp.export()
@@ -644,33 +673,44 @@ final class GerenciadorDownloads: ObservableObject {
     }
 
     func baixar(_ opcao: OpcaoDownload, titulo: String) {
-        // Valida TUDO antes de fechar a folha: erro mantém a folha
-        // aberta pra tentar outra qualidade.
-        guard !ocupado else { aviso = "Já tem um download em andamento."; return }
+        // Valida TUDO antes de fechar a folha: erro aparece
+        // dentro da folha (erroValidacao), não atrás dela.
+        guard !ocupado else {
+            erroValidacao = "Já tem um download em andamento."
+            return
+        }
         // Opções são de um vídeo: se a página já é outro, não baixa
         // o vídeo errado com o título certo.
         if let dono = videoIdOpcoes,
            Self.idVideo(de: PonteWeb.compartilhada.web?.url) != dono {
-            aviso = "O vídeo mudou desde que as opções abriram. Toque em Download de novo."
+            erroValidacao =
+                "O vídeo mudou desde que as opções abriram. Toque em Download de novo."
             return
         }
         guard Self.urlConfiavel(opcao.url) != nil else {
-            aviso = "URL de download não confiável."
+            erroValidacao = "URL de download não confiável."
             return
         }
         if let ua = opcao.urlAudio, !ua.isEmpty {
             guard Self.urlConfiavel(ua) != nil else {
-                aviso = "URL de download não confiável."
+                erroValidacao = "URL de download não confiável."
                 return
             }
+            // Download válido: arquivo/aviso velhos saem da fila.
+            arquivoPronto = nil
+            aviso = nil
+            erroValidacao = nil
             mostrandoFolha = false
             baixarEMuxar(opcao, audio: ua, titulo: titulo)
             return
         }
         guard let url = Self.urlConfiavel(opcao.url) else {
-            aviso = "URL de download não confiável."
+            erroValidacao = "URL de download não confiável."
             return
         }
+        arquivoPronto = nil
+        aviso = nil
+        erroValidacao = nil
         mostrandoFolha = false
         geracaoProgresso += 1; let geracao = geracaoProgresso
         progresso = 0
@@ -711,19 +751,33 @@ struct FolhaQualidade: View {
 
     var body: some View {
         NavigationStack {
-            List(gerenciador.opcoes) { opcao in
+            List {
+                if let erro = gerenciador.erroValidacao {
+                    Text(erro).foregroundStyle(.red)
+                        .accessibilityLabel("Erro: \(erro)")
+                }
+                ForEach(gerenciador.opcoes) { opcao in
                 Button {
                     gerenciador.baixar(opcao, titulo: titulo)
                 } label: {
                     HStack {
                         Image(systemName: opcao.soAudio ? "music.note" : "film")
-                        Text(opcao.rotulo)
+                        VStack(alignment: .leading) {
+                            Text(opcao.rotulo)
+                            if let idioma = opcao.idiomaTrilha, !idioma.isEmpty {
+                                Text(opcao.nomeTrilha?.isEmpty == false
+                                    ? "\(opcao.nomeTrilha ?? "") · \(idioma)"
+                                    : idioma)
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                         Spacer()
                         Text(opcao.tamanhoTexto).foregroundStyle(.secondary)
                     }.frame(minHeight: 44)
                 }
                 .accessibilityLabel(
                     "Baixar \(opcao.rotulo)\(opcao.tamanhoTexto.isEmpty ? "" : ", \(opcao.tamanhoTexto)")")
+                }
             }
             .navigationTitle(titulo)
             .navigationBarTitleDisplayMode(.inline)

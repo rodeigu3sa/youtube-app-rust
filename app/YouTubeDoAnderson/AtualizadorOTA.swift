@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -23,13 +22,14 @@ import UIKit
 /// volta pra anterior/embutida (script já injetado nesta sessão
 /// não sai; o rollback vale na abertura seguinte).
 enum AtualizadorOTA {
-    /// Versão dos scripts embutidos neste binário (= OTA v17).
-    static let versaoEmbutida = 17
+    /// Versão dos scripts embutidos (fonte única no núcleo Rust).
+    static let versaoEmbutida = Int(jaci_versao_embutida())
     static let permitidos: Set<String> = ["script-layout.js", "script-player.js", "filtros.txt"]
-    /// Aberturas seguidas sem confirmação antes de bloquear.
-    private static let limiteAberturasSemSaude = 3
-    /// Falhas de script/processo seguidas antes de bloquear.
-    private static let limiteFalhas = 2
+    /// Limites do breaker vêm dos tokens Rust (decisão também).
+    private static var limiteAberturasSemSaude: Int {
+        Int(jaci_token(TOKEN_OTA_BREAKER_ABERTURAS))
+    }
+    private static var limiteFalhas: Int { Int(jaci_token(TOKEN_OTA_BREAKER_FALHAS)) }
 
     static var pasta: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -82,7 +82,8 @@ enum AtualizadorOTA {
     /// Tamanho mínimo sã por arquivo (filtros legítimo pode ser
     /// pequeno; script não) — limiar por arquivo, não 200 genérico.
     private static func minimo(_ nome: String) -> Int {
-        nome == "filtros.txt" ? 50 : 1_000
+        nome == "filtros.txt" ? Int(jaci_token(TOKEN_OTA_MINIMO_FILTROS))
+            : Int(jaci_token(TOKEN_OTA_MINIMO_SCRIPT))
     }
 
     private static func ler(_ url: URL, nome: String) -> String? {
@@ -110,6 +111,37 @@ enum AtualizadorOTA {
               let filtros = ler(dir.appendingPathComponent("filtros.txt"),
                                 nome: "filtros.txt")
         else { return nil }
+        // Hash revalidado a cada abertura quando há manifesto
+        // guardado junto do pacote (instalação nova grava
+        // manifest.json/.sig na pasta vN): assinatura confere no
+        // Rust e cada arquivo bate com o SHA-256 do manifesto.
+        // Pacote legado sem manifesto segue como antes.
+        let urlManifesto = dir.appendingPathComponent("manifest.json")
+        if FileManager.default.fileExists(atPath: urlManifesto.path) {
+            guard let manifesto = try? String(contentsOf: urlManifesto, encoding: .utf8),
+                  let assinatura = try? String(
+                      contentsOf: dir.appendingPathComponent("manifest.sig"),
+                      encoding: .utf8),
+                  jaci_ota_valido(manifesto, assinatura) == 1,
+                  let dados = manifesto.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: dados)
+                      as? [String: Any],
+                  (json["versao"] as? NSNumber)?.intValue == versao,
+                  let arquivos = json["arquivos"] as? [[String: String]],
+                  arquivos.count == permitidos.count,
+                  Set(arquivos.compactMap { $0["nome"] }) == permitidos
+            else { return nil }
+            let conteudos = ["script-layout.js": layout,
+                             "script-player.js": player,
+                             "filtros.txt": filtros]
+            for arquivo in arquivos {
+                guard let nome = arquivo["nome"],
+                      let esperado = arquivo["sha256"],
+                      let conteudo = conteudos[nome],
+                      textoDoNucleo({ jaci_hash_hex(conteudo, $0) }) == esperado
+                else { return nil }
+            }
+        }
         return Pacote(layout: layout, player: player, filtros: filtros, versao: versao)
     }
 
@@ -129,28 +161,28 @@ enum AtualizadorOTA {
 
     private static func snapshotDoDisco() -> Pacote {
         let versao = versaoInstalada()
-        // OTA mais velho que o embutido não rebaixa o app (B38).
-        guard versao >= versaoEmbutida else { return pacoteEmbutido() }
-        if !estaBloqueada(versao),
-           let completo = pacoteCompleto(
-               pasta.appendingPathComponent("v\(versao)", isDirectory: true),
-               versao: versao) {
-            return completo
-        }
         let anteriorVersao = versaoAnterior()
-        if anteriorVersao >= versaoEmbutida, !estaBloqueada(anteriorVersao),
-           anteriorVersao != versao,
-           let completo = pacoteCompleto(
-               pasta.appendingPathComponent("v\(anteriorVersao)", isDirectory: true),
-               versao: anteriorVersao) {
-            return completo
+        // Completude/hash é IO da casca; a escolha é regra Rust.
+        let instalada = versao >= versaoEmbutida
+            ? pacoteCompleto(
+                pasta.appendingPathComponent("v\(versao)", isDirectory: true),
+                versao: versao) : nil
+        let anterior = anteriorVersao >= versaoEmbutida
+            ? pacoteCompleto(
+                pasta.appendingPathComponent("v\(anteriorVersao)", isDirectory: true),
+                versao: anteriorVersao) : nil
+        let legado = versao >= versaoEmbutida
+            ? pacoteCompleto(pasta, versao: versao) : nil
+        switch jaci_ota_escolher_pacote(
+            Int32(versao), Int32(anteriorVersao), Int32(versaoEmbutida),
+            estaBloqueada(versao) ? 1 : 0, instalada != nil ? 1 : 0,
+            estaBloqueada(anteriorVersao) ? 1 : 0, anterior != nil ? 1 : 0,
+            legado != nil ? 1 : 0) {
+        case 1: return instalada ?? pacoteEmbutido()
+        case 2: return anterior ?? pacoteEmbutido()
+        case 3: return legado ?? pacoteEmbutido()
+        default: return pacoteEmbutido()
         }
-        // Legado pré-B40 (arquivos soltos), só completo e só se a
-        // versão instalada não foi bloqueada (legado pode ser ela).
-        if !estaBloqueada(versao), let completo = pacoteCompleto(pasta, versao: versao) {
-            return completo
-        }
-        return pacoteEmbutido()
     }
 
     // MARK: - Circuit-breaker de abertura/script
@@ -179,7 +211,8 @@ enum AtualizadorOTA {
             ? lerInteiro("tentativas.txt") : 0) + 1
         escrever(String(pacote.versao), em: "tentativas-versao.txt")
         escrever(String(tentativas), em: "tentativas.txt")
-        if tentativas >= limiteAberturasSemSaude {
+        // Bloqueia DEPOIS de 3 aberturas sem saúde: a 3ª ainda usa.
+        if jaci_ota_breaker_bloqueia(Int32(tentativas), 0) == 1 {
             bloquear(pacote.versao,
                      motivo: "\(tentativas) aberturas sem confirmação de saúde")
             pacote = snapshotDoDisco()
@@ -213,7 +246,7 @@ enum AtualizadorOTA {
             ? lerInteiro("falhas.txt") : 0) + 1
         escrever(String(versao), em: "falhas-versao.txt")
         escrever(String(falhas), em: "falhas.txt")
-        if falhas >= limiteFalhas {
+        if jaci_ota_breaker_bloqueia(0, Int32(falhas)) == 1 {
             bloquear(versao, motivo: motivo)
         } else {
             definirStatus("falha \(falhas)/\(limiteFalhas) na v\(versao): \(motivo)")
@@ -274,14 +307,14 @@ enum AtualizadorOTA {
 
     private static func baixar(_ url: URL) async -> Data? {
         var pedido = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        pedido.timeoutInterval = 20
+        pedido.timeoutInterval = jaci_token(TOKEN_TIMEOUT_OTA_BAIXAR_S)
         guard let (dados, resposta) = try? await URLSession.shared.data(for: pedido),
               let http = resposta as? HTTPURLResponse, http.statusCode == 200,
               // Redirect final tem que ficar no mesmo host https e
               // não pode ser página HTML de erro/captive portal.
               http.url?.scheme == "https", http.url?.host == url.host,
               http.mimeType != "text/html",
-              dados.count <= 2_000_000 else { return nil }
+              dados.count <= Int(jaci_token(TOKEN_OTA_TETO_BYTES)) else { return nil }
         return dados
     }
 
@@ -341,7 +374,7 @@ enum AtualizadorOTA {
             // não true) dentro de faixa sã.
             guard let numeroVersao = json["versao"] as? NSNumber,
                   !["c", "d", "f"].contains(String(cString: numeroVersao.objCType)),
-                  (1...9_999).contains(numeroVersao.intValue)
+                  (1...Int(jaci_token(TOKEN_OTA_VERSAO_MAXIMA))).contains(numeroVersao.intValue)
             else {
                 definirStatus("verificação falhou: versão do manifesto inválida")
                 return
@@ -353,8 +386,11 @@ enum AtualizadorOTA {
                     "v\(versaoNova) bloqueada pelo circuit-breaker; aguardando versão nova")
                 return
             }
-            guard versaoNova >= versaoEmbutida,
-                  versaoNova > versaoAtual || (versaoNova == versaoAtual && precisaReparo)
+            // Instalar/reparar/recusar é decisão do núcleo Rust.
+            guard jaci_ota_decisao(
+                Int32(versaoNova), Int32(versaoAtual), Int32(versaoEmbutida),
+                estaBloqueada(versaoNova) ? 1 : 0,
+                precisaReparo ? 1 : 0) != 0
             else { return }
 
             // Baixa e confere TUDO antes de trocar qualquer arquivo.
@@ -368,12 +404,13 @@ enum AtualizadorOTA {
                     definirStatus("atualização v\(versaoNova) abortada: download falhou")
                     return
                 }
-                guard dados.count > minimo(nome), dados.count <= 2_000_000 else {
+                guard dados.count > minimo(nome), dados.count <= Int(jaci_token(TOKEN_OTA_TETO_BYTES)) else {
                     definirStatus("atualização v\(versaoNova) abortada: tamanho inválido")
                     return
                 }
-                let hash = SHA256.hash(data: dados)
-                    .map { String(format: "%02x", $0) }.joined()
+                let hash = textoDoNucleo {
+                    jaci_hash_hex(String(data: dados, encoding: .utf8) ?? "", $0)
+                }
                 guard hash == esperado else {
                     definirStatus("atualização v\(versaoNova) abortada: hash diverge")
                     return // adulterado: aborta tudo
@@ -396,6 +433,14 @@ enum AtualizadorOTA {
                     try dados.write(
                         to: temporaria.appendingPathComponent(nome), options: .atomic)
                 }
+                // Manifesto+assinatura guardados com o pacote pra
+                // revalidar hash/assinatura a cada abertura.
+                try dadosManifesto.write(
+                    to: temporaria.appendingPathComponent("manifest.json"),
+                    options: .atomic)
+                try dadosAssinatura.write(
+                    to: temporaria.appendingPathComponent("manifest.sig"),
+                    options: .atomic)
                 guard pacoteCompleto(temporaria, versao: versaoNova) != nil else {
                     throw NSError(domain: "ota", code: 1, userInfo: [
                         NSLocalizedDescriptionKey: "pacote temporário incompleto"])
@@ -418,7 +463,14 @@ enum AtualizadorOTA {
                 if let lixo { try? fm.removeItem(at: lixo) }
                 if versaoAtual >= versaoEmbutida, versaoNova != versaoAtual,
                    !estaBloqueada(versaoAtual) {
-                    escrever(String(versaoAtual), em: "anterior.txt")
+                    // Escrita do anterior checada: sem ela o
+                    // rollback ficaria sem destino; aborta antes
+                    // de virar o ponteiro.
+                    guard escrever(String(versaoAtual), em: "anterior.txt") else {
+                        throw NSError(domain: "ota", code: 3, userInfo: [
+                            NSLocalizedDescriptionKey:
+                                "versão anterior não gravou"])
+                    }
                 }
                 guard escrever(String(versaoNova), em: "versao.txt") else {
                     throw NSError(domain: "ota", code: 2, userInfo: [

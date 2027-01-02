@@ -93,7 +93,13 @@ fn url_https_valida(url: &str) -> bool {
         Some((h, p)) => (h, Some(p)),
         None => (autoridade, None),
     };
-    if porta.is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+    // Porta de verdade: 1-65535 (0, 99999 e texto ficam fora).
+    if porta.is_some_and(|p| {
+        p.is_empty()
+            || !p.bytes().all(|b| b.is_ascii_digit())
+            || p.parse::<u32>()
+                .map_or(true, |n| !(1..=65_535).contains(&n))
+    }) {
         return false;
     }
     if host.len() > 253 || !host.contains('.') {
@@ -161,8 +167,15 @@ fn tem_token_codec(mime: &str, prefixo: &str) -> bool {
 /// `avc1` explícito. Progressivo (áudio+vídeo juntos) exige também
 /// token `mp4a`: sem declarar o áudio, pode ser opus disfarçado e
 /// o arquivo final não toca — fora da folha.
+/// Tipo MIME exato: `video/mp4` seguido de `;`/espaço/fim —
+/// `video/mp4x` (ou `audio/mp4x`) não é mp4 e fica fora.
+fn mime_exato(mime: &str, tipo: &str) -> bool {
+    mime.strip_prefix(tipo)
+        .is_some_and(|resto| resto.is_empty() || resto.starts_with([';', ' ', '\t']))
+}
+
 fn video_compativel(mime: &str, _itag: i64, adaptativo: bool) -> bool {
-    if !mime.starts_with("video/mp4") {
+    if !mime_exato(mime, "video/mp4") {
         return false;
     }
     let c = codec(mime);
@@ -180,7 +193,7 @@ fn video_compativel(mime: &str, _itag: i64, adaptativo: bool) -> bool {
 /// Áudio AAC em mp4 (opus/webm não vira `.m4a`): token `mp4a`
 /// explícito sempre, adaptativo ou não.
 fn audio_compativel(mime: &str, _adaptativo: bool) -> bool {
-    mime.starts_with("audio/mp4") && tem_token_codec(mime, "mp4a")
+    mime_exato(mime, "audio/mp4") && tem_token_codec(mime, "mp4a")
 }
 
 fn opcao_de(formato: &Value, adaptativo: bool) -> Option<OpcaoDownload> {
@@ -418,7 +431,8 @@ pub fn opcoes_json(resposta_json: &str) -> String {
                 "mime": o.mime, "altura": o.altura, "largura": o.largura, "fps": o.fps,
                 "bitrate": o.bitrate, "extensao": o.extensao(),
                 "soAudio": o.so_audio, "tamanhoBytes": o.tamanho_bytes, "urlAudio": o.url_audio,
-                "audioPadrao": o.audio_padrao, "nomeTrilha": o.nome_trilha
+                "audioPadrao": o.audio_padrao, "nomeTrilha": o.nome_trilha,
+                "idiomaTrilha": o.idioma_trilha
             })
         })
         .collect();
@@ -530,6 +544,21 @@ mod testes {
         assert!(!url_https_valida("https://-x.example.com/v"));
         assert!(!url_https_valida("https://x_y.example.com/v"));
         assert!(!url_https_valida("https://example.com:abc/v"));
+        assert!(!url_https_valida("https://example.com:0/v"));
+        assert!(!url_https_valida("https://example.com:99999/v"));
+        assert!(url_https_valida("https://example.com:443/v"));
+        // mime mp4x não é mp4 (vídeo nem áudio).
+        assert!(!video_compativel(
+            "video/mp4x; codecs=\"avc1.640028, mp4a.40.2\"",
+            18,
+            false
+        ));
+        assert!(!audio_compativel("audio/mp4x; codecs=\"mp4a.40.2\"", true));
+        assert!(video_compativel(
+            "video/mp4; codecs=\"avc1.640028, mp4a.40.2\"",
+            18,
+            false
+        ));
         assert!(!url_https_valida("https://example.c/v"));
         // Progressivo sem mp4a declarado fora; token falso fora.
         let r = r#"{"streamingData":{"formats":[
@@ -585,5 +614,6 @@ mod testes {
         let json = opcoes_json(r);
         assert!(json.contains("\"largura\":1920"), "{json}");
         assert!(json.contains("\"audioPadrao\":true"), "{json}");
+        assert!(json.contains("\"idiomaTrilha\""), "{json}");
     }
 }

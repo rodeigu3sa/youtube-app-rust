@@ -29,7 +29,8 @@ struct YouTubeDoAndersonApp: App {
     @State private var geracaoPip = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceTransparency) private var reduzirTransparencia
-    private let relogio = Timer.publish(every: 0.8, on: .main, in: .common).autoconnect()
+    private let relogio = Timer.publish(
+        every: jaci_token(TOKEN_RELOGIO_TICK_S), on: .main, in: .common).autoconnect()
 
     /// Rota decidida no núcleo Rust com host+caminho (B32/B60):
     /// /watch no Music não é vídeo; /watchfoo não casa.
@@ -49,20 +50,11 @@ struct YouTubeDoAndersonApp: App {
         jaci_mostrar_chips(ponte.abaAtiva.codigo, rotaAbaAtual) == 1
             && ponte.estadoPlayer != .expandido
     }
-    /// Chip ativo derivado da rota da aba (reset automático ao
-    /// navegar; nenhum estado solto pra dessincronizar).
-    var chipAtivo: String {
-        guard let url = URL(string: urlAbaAtual) else { return "" }
-        if url.host == "music.youtube.com" { return "Música" }
-        switch url.path {
-        case "/", "": return "Início"
-        case "/feed/subscriptions": return "Inscrições"
-        case "/podcasts": return "Podcasts"
-        case "/feed/trending": return "Mais"
-        case "/results":
-            return (url.query ?? "").contains("ao+vivo") ? "Ao vivo" : ""
-        default: return ""
-        }
+    /// Chip ativo derivado da rota (regra/normalização no Rust:
+    /// barra final e "ao vivo" codificado contam igual).
+    var chipAtivoCodigo: Int32 {
+        guard let url = URL(string: urlAbaAtual) else { return -1 }
+        return jaci_chip_ativo(url.host ?? "", url.path, url.query ?? "")
     }
     var mostrarTopo: Bool {
         !emLogin && ponte.estadoPlayer != .expandido
@@ -73,7 +65,9 @@ struct YouTubeDoAndersonApp: App {
     var emLogin: Bool {
         // Login é da aba ativa, não do player por cima.
         let host = URL(string: urlAbaAtual)?.host ?? ""
-        return host == "accounts.google.com" || host.hasSuffix(".accounts.google.com")
+        return ["accounts.google.com", "consent.google.com",
+                "myaccount.google.com"].contains(host)
+            || host.hasSuffix(".accounts.google.com")
     }
 
     // Alerts/folhas nunca simultâneos: prioridade fixa
@@ -147,14 +141,21 @@ struct YouTubeDoAndersonApp: App {
                 "window.scrollTo({top:0,behavior:'smooth'})", completionHandler: nil)
             return
         }
-        let mesmoSite = (url.host == "youtube.com" || url.host?.hasSuffix(".youtube.com") == true)
-            && url.host != "music.youtube.com"
-            && (web.url?.host == "youtube.com" || web.url?.host?.hasSuffix(".youtube.com") == true)
-            && web.url?.host != "music.youtube.com"
+        // Webview sem página (carga falhou/nunca nasceu): carrega
+        // direto, clique nunca morre em SPA de página em branco.
+        if web.url == nil || web.url?.scheme == "about" {
+            web.load(URLRequest(url: url))
+            return
+        }
+        let mesmoSite = jaci_host_youtube(url.host ?? "", 0) == 1
+            && jaci_host_youtube(web.url?.host ?? "", 0) == 1
         if mesmoSite {
-            let js = "(()=>{const a=document.createElement('a');a.href=\(u.debugDescription);a.style.display='none';document.body.appendChild(a);a.click();a.remove();return true})()"
+            // Clique sintético marcado: interceptador JS ignora
+            // (sem loop ponte -> ir -> clique -> ponte).
+            let js = "(()=>{const a=document.createElement('a');a.href=\(u.debugDescription);a.dataset.jaciSintetico='1';a.style.display='none';document.body.appendChild(a);a.click();a.remove();return true})()"
             web.evaluateJavaScript(js) { _, _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + jaci_token(TOKEN_FALLBACK_SPA_S)) {
                     let destino = url.path + (url.query.map { "?\($0)" } ?? "")
                     let atual = (web.url?.path ?? "")
                         + (web.url?.query.map { "?\($0)" } ?? "")
@@ -171,12 +172,19 @@ struct YouTubeDoAndersonApp: App {
     func tocarAba(_ aba: AbaApp) {
         if aba != ponte.abaAtiva {
             ponte.trocarAba(aba)
+            // Aba criada mas sem página (pré-aquecimento falhou,
+            // Você incluso): carrega a raiz, clique não morre.
+            if ponte.webAbaAtiva?.url == nil,
+               let raiz = URL(string: aba.urlInicial) {
+                ponte.webAbaAtiva?.load(URLRequest(url: raiz))
+            }
             return
         }
         ponte.ilhaRecolhida = false
         guard let web = ponte.webAbaAtiva,
               let raiz = URL(string: aba.urlInicial) else { return }
-        if web.url?.path != raiz.path || web.url?.host != raiz.host {
+        if web.url == nil || web.url?.path != raiz.path
+            || web.url?.host != raiz.host || web.url?.query != raiz.query {
             ir(aba.urlInicial)
         } else {
             web.evaluateJavaScript(
@@ -191,6 +199,8 @@ struct YouTubeDoAndersonApp: App {
         try? AVAudioSession.sharedInstance().setActive(true)
         geracaoPip += 1
         let geracao = geracaoPip
+        // Abrir/fechar player invalida este PiP pendente também.
+        let geracaoPlayer = ponte.geracaoPlayer
         Task { @MainActor in
             let js = """
             const v = window.__jaciVideoPrincipal ? window.__jaciVideoPrincipal()
@@ -220,7 +230,7 @@ struct YouTubeDoAndersonApp: App {
                   const ouve = () => { if (v.webkitPresentationMode === 'picture-in-picture') fim(true); };
                   v.addEventListener('webkitpresentationmodechanged', ouve);
                   v.webkitSetPresentationMode('picture-in-picture');
-                  setTimeout(() => fim(v.webkitPresentationMode === 'picture-in-picture'), 800);
+                  setTimeout(() => fim(v.webkitPresentationMode === 'picture-in-picture'), \(Int(jaci_token(TOKEN_TIMEOUT_PIP_TRANSICAO_MS))));
                 });
                 if (entrou) return 'pip-webkit';
               }
@@ -233,24 +243,32 @@ struct YouTubeDoAndersonApp: App {
             """
             let resultado = try? await web.callAsyncJavaScript(
                 js, arguments: [:], in: nil, contentWorld: .page)
-            guard geracao == geracaoPip else { return } // geração velha não manda
+            guard geracao == geracaoPip,
+                  geracaoPlayer == ponte.geracaoPlayer else { return }
             let texto = (resultado as? String) ?? "erro"
             ultimoPip = texto
             if texto.hasPrefix("pip") {
                 // PiP entrou: player some da tela (nunca PiP + mini).
+                ponte.pipAtivo = true
                 ponte.estadoPlayer = .oculto
-            } else if geracao == geracaoPip {
+            } else if geracao == geracaoPip,
+                      geracaoPlayer == ponte.geracaoPlayer {
                 ponte.minimizarPlayer()
                 // O webkit pode entrar em PiP DEPOIS do timeout do
                 // JS: confere de novo e desfaz o mini se entrou.
                 Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    guard geracao == geracaoPip, ponte.estadoPlayer == .mini else { return }
+                    try? await Task.sleep(nanoseconds: UInt64(
+                        jaci_token(TOKEN_TIMEOUT_PIP_TARDIO_S) * 1_000_000_000))
+                    guard geracao == geracaoPip,
+                          geracaoPlayer == ponte.geracaoPlayer,
+                          ponte.estadoPlayer == .mini else { return }
                     let entrou = try? await web.evaluateJavaScript(
                         "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');"
                         + "return !!((v&&v.webkitPresentationMode==='picture-in-picture')"
                         + "||document.pictureInPictureElement)})()")
-                    if (entrou as? Bool) == true, geracao == geracaoPip {
+                    if (entrou as? Bool) == true, geracao == geracaoPip,
+                       geracaoPlayer == ponte.geracaoPlayer {
+                        ponte.pipAtivo = true
                         ponte.estadoPlayer = .oculto
                         ultimoPip = "pip-tardio"
                     }
@@ -259,29 +277,39 @@ struct YouTubeDoAndersonApp: App {
         }
     }
 
-    @ViewBuilder func chip(_ t: String, _ u: String) -> some View {
-        let ativo = chipAtivo == t
+    @ViewBuilder func chip(_ t: String, _ u: String, _ codigo: Int32) -> some View {
+        let ativo = chipAtivoCodigo == codigo
         Button {
             ir(u)
         } label: {
             Text(t)
                 .foregroundStyle(ativo ? Color.white : Color.primary)
                 .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 14).frame(minHeight: 44)
+                .padding(.horizontal, CGFloat(jaci_token(TOKEN_CHIP_PADDING_HORIZONTAL)))
+                .frame(minHeight: CGFloat(jaci_token(TOKEN_TOQUE_ALTURA_MINIMA)))
                 .background(ativo ? Color.black : Color.clear, in: Capsule())
-                .vidroCapsula(raio: 18)
+                .vidroCapsula()
         }.buttonStyle(.plain)
     }
 
     @ViewBuilder var linhaChips: some View {
-        HStack(spacing: 8) {
-            chip("Início", "https://m.youtube.com/")
-            chip("Inscrições", "https://m.youtube.com/feed/subscriptions")
-            chip("Música", "https://music.youtube.com/")
-            chip("Ao vivo", "https://m.youtube.com/results?search_query=ao+vivo&sp=EgJAAQ%253D%253D")
-            chip("Podcasts", "https://m.youtube.com/podcasts")
-            chip("Mais", "https://m.youtube.com/feed/trending")
-        }.padding(.horizontal, 12).frame(minHeight: 44)
+        HStack(spacing: CGFloat(jaci_token(TOKEN_VIDRO_SPACING_CONTAINER))) {
+            chip("Início", "https://m.youtube.com/", 0)
+            chip("Inscrições", "https://m.youtube.com/feed/subscriptions", 1)
+            chip("Música", "https://music.youtube.com/", 2)
+            chip("Ao vivo", "https://m.youtube.com/results?search_query=ao+vivo&sp=EgJAAQ%253D%253D", 3)
+            chip("Podcasts", "https://m.youtube.com/podcasts", 4)
+            chip("Mais", "https://m.youtube.com/feed/trending", 5)
+        }.padding(.horizontal, CGFloat(jaci_token(TOKEN_CHIPS_PADDING_HORIZONTAL)))
+            .frame(minHeight: CGFloat(jaci_token(TOKEN_TOQUE_ALTURA_MINIMA)))
+    }
+
+    /// Clamp do miniplayer decidido no Rust (eixos + folgas).
+    func miniClampado(_ valor: CGSize, tamanho: CGSize) -> CGSize {
+        var x = 0.0, y = 0.0
+        jaci_mini_clamp(Double(valor.width), Double(valor.height),
+                        Double(tamanho.width), Double(tamanho.height), &x, &y)
+        return CGSize(width: x, height: y)
     }
 
     /// Player overlay: expandido cobre as abas (Home viva atrás),
@@ -299,12 +327,12 @@ struct YouTubeDoAndersonApp: App {
                         Button { ponte.minimizarPlayer() } label: {
                             Label("Minimizar", systemImage: "chevron.down")
                                 .font(.caption.bold()).frame(minHeight: 44)
-                                .padding(.horizontal, 10).vidroCapsula(raio: 18)
+                                .padding(.horizontal, 10).vidroCapsula()
                         }
                         Button { pip() } label: {
                             Label("PiP", systemImage: "pip.enter")
                                 .font(.caption.bold()).frame(minHeight: 44)
-                                .padding(.horizontal, 10).vidroCapsula(raio: 18)
+                                .padding(.horizontal, 10).vidroCapsula()
                         }
                         Button {
                             if let web = ponte.webPlayer {
@@ -313,30 +341,32 @@ struct YouTubeDoAndersonApp: App {
                         } label: {
                             Label("Download", systemImage: "arrow.down.circle.fill")
                                 .font(.caption.bold()).frame(minHeight: 44)
-                                .padding(.horizontal, 10).vidroCapsula(raio: 18)
+                                .padding(.horizontal, 10).vidroCapsula()
                         }
                     }
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 12)
                     .contentShape(Rectangle())
                     .gesture(
-                        DragGesture(minimumDistance: 12)
+                        DragGesture(minimumDistance: CGFloat(jaci_token(TOKEN_GESTO_DISTANCIA_BARRA)))
                             .onChanged { gesto in
                                 ponte.arrastandoPlayer = true
-                                ponte.deslocamentoArrastoPlayer =
-                                    max(0, gesto.translation.height)
+                                ponte.deslocamentoArrastoPlayer = CGFloat(
+                                    jaci_clamp_eixo(
+                                        Double(gesto.translation.height), 0, 2_000))
                             }
                             .onEnded { gesto in
                                 ponte.arrastandoPlayer = false
                                 // Limiar ou velocidade (projeção do
                                 // gesto) minimiza; senão volta animado.
-                                if gesto.translation.height > 90
-                                    || gesto.predictedEndTranslation.height > 180 {
+                                if jaci_gesto_minimiza(
+                                    Double(gesto.translation.height),
+                                    Double(gesto.predictedEndTranslation.height),
+                                    0) == 1 {
                                     ponte.deslocamentoArrastoPlayer = 0
                                     ponte.minimizarPlayer()
                                 } else {
-                                    withAnimation(.spring(
-                                        response: 0.35, dampingFraction: 0.85)) {
+                                    withAnimation(springIlha()) {
                                         ponte.deslocamentoArrastoPlayer = 0
                                     }
                                 }
@@ -345,8 +375,8 @@ struct YouTubeDoAndersonApp: App {
                 }
                 TelaWeb(chave: PonteWeb.chavePlayer)
                     .frame(
-                        width: mini ? 216 : tamanho.width,
-                        height: mini ? 128 : nil)
+                        width: mini ? CGFloat(jaci_token(TOKEN_MINI_LARGURA)) : tamanho.width,
+                        height: mini ? CGFloat(jaci_token(TOKEN_MINI_ALTURA_VIDEO)) : nil)
                     .clipped()
                     .overlay {
                         if mini {
@@ -381,34 +411,37 @@ struct YouTubeDoAndersonApp: App {
                     .background(.ultraThinMaterial)
                     .contentShape(Rectangle())
                     .gesture(
-                        DragGesture(minimumDistance: 8)
+                        DragGesture(minimumDistance: CGFloat(jaci_token(TOKEN_GESTO_DISTANCIA_MINI)))
                             .onChanged { gesto in
-                                arrastoMini = CGSize(
-                                    width: min(0, max(-(tamanho.width - 240),
-                                                      arrastoMiniBase.width
-                                                        + gesto.translation.width)),
-                                    height: min(40, max(-(tamanho.height - 320),
-                                                        arrastoMiniBase.height
-                                                          + gesto.translation.height)))
+                                arrastoMini = miniClampado(
+                                    CGSize(
+                                        width: arrastoMiniBase.width
+                                            + gesto.translation.width,
+                                        height: arrastoMiniBase.height
+                                            + gesto.translation.height),
+                                    tamanho: tamanho)
                             }
                             .onEnded { _ in arrastoMiniBase = arrastoMini }
                     )
                 }
             }
             .frame(
-                width: mini ? 216 : tamanho.width,
-                height: mini ? 172 : tamanho.height)
+                width: mini ? CGFloat(jaci_token(TOKEN_MINI_LARGURA)) : tamanho.width,
+                height: mini ? CGFloat(jaci_token(TOKEN_MINI_ALTURA_CARTAO))
+                    : tamanho.height)
             .background(Color(.systemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: mini ? 16 : 0))
-            .shadow(radius: mini ? 18 : 0, y: mini ? 6 : 0)
+            .clipShape(RoundedRectangle(
+                cornerRadius: mini ? CGFloat(jaci_token(TOKEN_MINI_RAIO)) : 0))
+            .shadow(radius: mini ? CGFloat(jaci_token(TOKEN_MINI_SOMBRA_RAIO)) : 0,
+                    y: mini ? CGFloat(jaci_token(TOKEN_MINI_SOMBRA_Y)) : 0)
             .offset(
                 x: mini ? arrastoMini.width : 0,
                 y: mini ? arrastoMini.height : ponte.deslocamentoArrastoPlayer)
             .frame(
                 maxWidth: .infinity, maxHeight: .infinity,
                 alignment: mini ? .bottomTrailing : .center)
-            .padding(.trailing, mini ? 12 : 0)
-            .padding(.bottom, mini ? 92 : 0)
+            .padding(.trailing, mini ? CGFloat(jaci_token(TOKEN_MINI_MARGEM_TRAILING)) : 0)
+            .padding(.bottom, mini ? CGFloat(jaci_token(TOKEN_MINI_MARGEM_BOTTOM)) : 0)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
@@ -465,7 +498,8 @@ struct YouTubeDoAndersonApp: App {
                         if mostrarChips {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 if #available(iOS 26.0, *), !reduzirTransparencia {
-                                    GlassEffectContainer(spacing: 8) { linhaChips }
+                                    GlassEffectContainer(
+                                        spacing: CGFloat(jaci_token(TOKEN_VIDRO_SPACING_CONTAINER))) { linhaChips }
                                 } else {
                                     linhaChips
                                 }
@@ -514,7 +548,8 @@ struct YouTubeDoAndersonApp: App {
                         }
                         .padding(.bottom, emLogin ? 0 : 86)
                     }
-                    .animation(.easeInOut(duration: 0.25), value: ponte.abaAtiva)
+                    .animation(.easeInOut(duration: jaci_token(TOKEN_DURACAO_TROCA_ABA)),
+                       value: ponte.abaAtiva)
                     // Durante o arrasto, a área revelada atrás do
                     // player não recebe toque nas abas.
                     if ponte.arrastandoPlayer {
@@ -569,9 +604,7 @@ struct YouTubeDoAndersonApp: App {
             }
             .onChange(of: geo.size) { _, tamanho in
                 // Rotação/redimensionamento: mini reclampa na tela.
-                arrastoMini = CGSize(
-                    width: min(0, max(-(tamanho.width - 240), arrastoMini.width)),
-                    height: min(40, max(-(tamanho.height - 320), arrastoMini.height)))
+                arrastoMini = miniClampado(arrastoMini, tamanho: tamanho)
                 arrastoMiniBase = arrastoMini
             }
             .onChange(of: mostrandoDiag) { _, aberto in
@@ -648,12 +681,13 @@ struct YouTubeDoAndersonApp: App {
         if novaUrlAba != urlAbaAtual { urlAbaAtual = novaUrlAba }
         // Timer consulta sem criar nem registrar uso no LRU.
         if let webInicio = PonteWeb.compartilhada.webExistente(AbaApp.inicio.rawValue),
-           webInicio.estimatedProgress > 0.85
-            || Date().timeIntervalSince(inicioCarga) > 6 {
+           webInicio.estimatedProgress > jaci_token(TOKEN_PRIMEIRA_CARGA_PROGRESSO)
+            || Date().timeIntervalSince(inicioCarga)
+                > jaci_token(TOKEN_PRIMEIRA_CARGA_TIMEOUT_S) {
             if primeiraCarga { primeiraCarga = false }
         }
         tique += 1
-        guard tique % 3 == 0, let web else { return }
+        guard tique % Int(jaci_token(TOKEN_RELOGIO_TICKS_LOGIN)) == 0, let web else { return }
         if let webAba = PonteWeb.compartilhada.webAbaAtiva {
             conferirLogin(webAba)
         }
@@ -709,7 +743,7 @@ struct YouTubeDoAndersonApp: App {
                 } else if semRespostaLoginDesde == nil {
                     semRespostaLoginDesde = Date()
                 } else if let desde = semRespostaLoginDesde,
-                          Date().timeIntervalSince(desde) > 3,
+                          Date().timeIntervalSince(desde) > jaci_token(TOKEN_TIMEOUT_LOGIN_S),
                           !emVideo,
                           web.url?.host != "accounts.google.com" {
                     if logado != false { logado = false }
@@ -769,44 +803,66 @@ extension URL: @retroactive Identifiable { public var id: String { absoluteStrin
 struct VidroCapsula: ViewModifier {
     var escuro = false
     var raio: Double?
+    /// Preset clear do liquid-rust (sobre mídia): `.clear` do
+    /// sistema + dimming do token; parâmetros ópticos publicados
+    /// (refraction/depth/...) não têm knob no glassEffect.
+    var claro = false
     @Environment(\.accessibilityReduceTransparency)
     private var reduzirTransparencia
 
     @ViewBuilder func body(content: Content) -> some View {
-        let raioFinal = raio.map { CGFloat($0) } ?? CGFloat(jaci_vidro(Int32(VIDRO_RAIO_ILHA)))
-        let forma = RoundedRectangle(cornerRadius: raioFinal)
+        let raioFinal = raio.map { CGFloat($0) }
+            ?? CGFloat(jaci_token(TOKEN_VIDRO_RAIO_CAPSULA))
+        // Forma conhecida (RoundedRectangle contínuo, smoothing
+        // do token liquid): glassEffect interativo do iOS 26.
+        let forma = RoundedRectangle(cornerRadius: raioFinal, style: .continuous)
         if #available(iOS 26.0, *), !reduzirTransparencia {
-            if escuro {
+            if claro {
+                content.glassEffect(
+                    .clear.tint(.black.opacity(
+                        jaci_token(TOKEN_LIQUID_CLEAR_DIMMING))).interactive(),
+                    in: forma)
+            } else if escuro {
                 // Vidro tingido escuro, não sólido preto (B56).
                 content.glassEffect(
-                    .regular.tint(.black.opacity(0.55)), in: forma)
+                    .regular.tint(.black.opacity(
+                        jaci_token(TOKEN_VIDRO_TINT_ESCURO))).interactive(),
+                    in: forma)
             } else {
                 content.glassEffect(
-                    .regular.tint(.white.opacity(Double(jaci_vidro(Int32(VIDRO_TRANSPARENCIA))) * 0.5)),
+                    .regular.tint(.white.opacity(
+                        jaci_token(TOKEN_VIDRO_TRANSPARENCIA)
+                            * jaci_token(TOKEN_VIDRO_TINT_CLARO_FATOR))).interactive(),
                     in: forma)
             }
         } else if escuro {
             content
                 .background(.ultraThinMaterial, in: forma)
                 .background(
-                    Color.black.opacity(reduzirTransparencia ? 0.88 : 0.55),
+                    Color.black.opacity(reduzirTransparencia
+                        ? jaci_token(TOKEN_VIDRO_FUNDO_FALLBACK_ESCURO_REDUZIR)
+                        : jaci_token(TOKEN_VIDRO_FUNDO_FALLBACK_ESCURO)),
                     in: forma)
-                .overlay(forma.stroke(.white.opacity(0.18)))
+                .overlay(forma.stroke(.white.opacity(
+                    jaci_token(TOKEN_VIDRO_BORDA_FALLBACK_ESCURO))))
         } else if reduzirTransparencia {
             content
                 .background(Color(.secondarySystemBackground), in: forma)
-                .overlay(forma.stroke(.primary.opacity(0.12)))
+                .overlay(forma.stroke(.primary.opacity(
+                    jaci_token(TOKEN_VIDRO_BORDA_FALLBACK_REDUZIR))))
         } else {
             content
                 .background(.ultraThinMaterial, in: forma)
-                .overlay(forma.stroke(.primary.opacity(0.08)))
+                .overlay(forma.stroke(.primary.opacity(
+                    jaci_token(TOKEN_VIDRO_BORDA_FALLBACK_CLARO))))
         }
     }
 }
 
 extension View {
-    func vidroCapsula(escuro: Bool = false, raio: Double? = nil) -> some View {
-        modifier(VidroCapsula(escuro: escuro, raio: raio))
+    func vidroCapsula(escuro: Bool = false, raio: Double? = nil,
+                      claro: Bool = false) -> some View {
+        modifier(VidroCapsula(escuro: escuro, raio: raio, claro: claro))
     }
 }
 
@@ -824,7 +880,7 @@ struct IlhaAbas: View {
         Group {
             if recolhida {
                 Button {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                    withAnimation(springIlha()) {
                         recolhida = false
                     }
                 } label: {
@@ -835,21 +891,25 @@ struct IlhaAbas: View {
                         Circle()
                             .fill(escuro ? Color.white : Color.primary.opacity(0.08))
                             .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
-                            .shadow(radius: escuro ? 10 : 4, y: 3)
+                            .shadow(radius: escuro ? CGFloat(jaci_token(TOKEN_ILHA_SOMBRA_CIRCULO_ESCURO))
+                                : CGFloat(jaci_token(TOKEN_ILHA_SOMBRA_CIRCULO_CLARO)),
+                            y: CGFloat(jaci_token(TOKEN_ILHA_SOMBRA_CIRCULO_Y)))
                         Image(systemName: icone(abaAtiva))
-                            .font(.system(size: 20))
+                            .font(.system(size: CGFloat(jaci_token(TOKEN_ILHA_ICONE))))
                             .foregroundStyle(escuro ? Color.black : Color.primary)
                     }
-                    .frame(width: 52, height: 52)
+                    .frame(width: CGFloat(jaci_token(TOKEN_ILHA_CIRCULO_LADO)),
+                           height: CGFloat(jaci_token(TOKEN_ILHA_CIRCULO_LADO)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Expandir barra de abas")
-                .padding(5)
-                .vidroCapsula(escuro: escuro)
-                .shadow(radius: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_RAIO))),
-                        y: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_Y))))
+                .padding(CGFloat(jaci_token(TOKEN_ILHA_PADDING)))
+                .vidroCapsula(escuro: escuro,
+                              raio: jaci_token(TOKEN_VIDRO_RAIO_ILHA))
+                .shadow(radius: CGFloat(jaci_token(TOKEN_VIDRO_SOMBRA_RAIO)),
+                        y: CGFloat(jaci_token(TOKEN_VIDRO_SOMBRA_Y)))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 24)
+                .padding(.leading, CGFloat(jaci_token(TOKEN_ILHA_MARGEM_HORIZONTAL)))
             } else {
                 HStack {
                     aba(.inicio, "Início", "house.fill")
@@ -857,25 +917,29 @@ struct IlhaAbas: View {
                     aba(.music, "Music", "music.note")
                     aba(.voce, "Você", "person.crop.circle")
                 }
-                .padding(5)
-                .frame(minHeight: max(44, CGFloat(jaci_vidro(Int32(VIDRO_ALTURA_ILHA)))))
-                .vidroCapsula(escuro: escuro)
+                .padding(CGFloat(jaci_token(TOKEN_ILHA_PADDING)))
+                .frame(minHeight: max(CGFloat(jaci_token(TOKEN_TOQUE_ALTURA_MINIMA)),
+                                      CGFloat(jaci_token(TOKEN_VIDRO_ALTURA_ILHA))))
+                .vidroCapsula(escuro: escuro,
+                              raio: jaci_token(TOKEN_VIDRO_RAIO_ILHA))
                 .overlay(
-                    RoundedRectangle(cornerRadius: CGFloat(jaci_vidro(Int32(VIDRO_RAIO_ILHA))))
-                        .stroke(.white.opacity(Double(jaci_vidro(Int32(VIDRO_BORDA_OPACIDADE)))))
+                    RoundedRectangle(
+                        cornerRadius: CGFloat(jaci_token(TOKEN_VIDRO_RAIO_ILHA)),
+                        style: .continuous)
+                        .stroke(.white.opacity(jaci_token(TOKEN_VIDRO_BORDA_OPACIDADE)))
                 )
-                .shadow(radius: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_RAIO))),
-                        y: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_Y))))
-                .padding(.horizontal, 24)
+                .shadow(radius: CGFloat(jaci_token(TOKEN_VIDRO_SOMBRA_RAIO)),
+                        y: CGFloat(jaci_token(TOKEN_VIDRO_SOMBRA_Y)))
+                .padding(.horizontal, CGFloat(jaci_token(TOKEN_ILHA_MARGEM_HORIZONTAL)))
             }
         }
         .foregroundStyle(escuro ? .white : .primary)
         .scaleEffect(recolhida
-            ? CGFloat(jaci_vidro(Int32(VIDRO_ESCALA_RECOLHIDA))) : 1,
+            ? CGFloat(jaci_token(TOKEN_VIDRO_ESCALA_RECOLHIDA)) : 1,
             anchor: .leading)
-        .padding(.bottom, 8)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: recolhida)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: abaAtiva)
+        .padding(.bottom, CGFloat(jaci_token(TOKEN_ILHA_MARGEM_BOTTOM)))
+        .animation(springIlha(), value: recolhida)
+        .animation(springIlha(), value: abaAtiva)
     }
 
     @ViewBuilder func aba(_ aba: AbaApp, _ t: String, _ i: String) -> some View {
@@ -884,11 +948,13 @@ struct IlhaAbas: View {
             ZStack {
                 if selecionada {
                     Capsule()
-                        .fill(Color.primary.opacity(escuro ? 0.22 : 0.08))
+                        .fill(Color.primary.opacity(escuro
+                        ? jaci_token(TOKEN_ILHA_SELECIONADO_ESCURO)
+                        : jaci_token(TOKEN_ILHA_SELECIONADO_CLARO)))
                         .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
                 }
                 VStack(spacing: 1) {
-                    Image(systemName: i).font(.system(size: 20))
+                    Image(systemName: i).font(.system(size: CGFloat(jaci_token(TOKEN_ILHA_ICONE))))
                     Text(t).font(.system(size: 10, weight: .medium))
                 }
             }.frame(maxWidth: .infinity, minHeight: 44)

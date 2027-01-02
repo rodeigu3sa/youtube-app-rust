@@ -8,6 +8,7 @@
 use std::ffi::{c_char, CStr};
 
 pub mod bloqueio;
+pub mod decisoes;
 pub mod download;
 pub mod ota;
 pub mod vidro;
@@ -147,12 +148,15 @@ pub fn mostrar_chips(aba: i32, rota: i32) -> bool {
 /// o app oficial. Regra pura/testável: `delta` é o deslocamento
 /// acumulado desde a última troca; perto do topo sempre expandida.
 pub fn ilha_recolhe(deslocamento: f64, delta_acumulado: f64, recolhida_atual: bool) -> bool {
-    if !deslocamento.is_finite() || !delta_acumulado.is_finite() || deslocamento < 40.0 {
+    let topo = vidro::token(96).unwrap_or(40.0);
+    let recolhe = vidro::token(97).unwrap_or(60.0);
+    let expande = vidro::token(98).unwrap_or(-30.0);
+    if !deslocamento.is_finite() || !delta_acumulado.is_finite() || deslocamento < topo {
         return false;
     }
-    if delta_acumulado > 60.0 {
+    if delta_acumulado > recolhe {
         true
-    } else if delta_acumulado < -30.0 {
+    } else if delta_acumulado < expande {
         false
     } else {
         recolhida_atual
@@ -481,6 +485,212 @@ pub extern "C" fn jaci_ilha_recolhe(
     ))
 }
 
+/// Token de movimento/vidro/mini/timeout por código (enum TOKEN_*
+/// em Nucleo.h; 0-6 são os de vidro). Desconhecido = 0.0.
+#[no_mangle]
+pub extern "C" fn jaci_token(codigo: i32) -> f64 {
+    vidro::token(codigo).unwrap_or(0.0)
+}
+
+/// Conversão declarada spring duration/bounce -> response/
+/// dampingFraction (aproximação documentada em vidro.rs).
+#[no_mangle]
+pub extern "C" fn jaci_spring_resposta(duracao: f64) -> f64 {
+    vidro::spring_resposta(duracao)
+}
+#[no_mangle]
+pub extern "C" fn jaci_spring_amortecimento(bounce: f64) -> f64 {
+    vidro::spring_amortecimento(bounce)
+}
+
+/// 1 se o gesto de arrastar o player minimiza (limiar/projeção).
+#[no_mangle]
+pub extern "C" fn jaci_gesto_minimiza(dy: f64, projecao: f64, cancelado: i32) -> i32 {
+    i32::from(decisoes::gesto_minimiza(dy, projecao, cancelado != 0))
+}
+
+/// Clamp de um eixo (miniplayer/arrasto), saneado contra NaN.
+#[no_mangle]
+pub extern "C" fn jaci_clamp_eixo(valor: f64, minimo: f64, maximo: f64) -> f64 {
+    decisoes::clamp_eixo(valor, minimo, maximo)
+}
+
+/// Clamp do miniplayer arrastável inteiro (x/y + tamanho da tela).
+///
+/// # Safety
+/// SAFETY: `saida_x`/`saida_y` nulos ou ponteiros graváveis p/ f64.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_mini_clamp(
+    x: f64,
+    y: f64,
+    largura: f64,
+    altura: f64,
+    saida_x: *mut f64,
+    saida_y: *mut f64,
+) {
+    let (cx, cy) = decisoes::mini_clamp(x, y, largura, altura);
+    if !saida_x.is_null() {
+        // SAFETY: contrato acima.
+        unsafe { *saida_x = cx };
+    }
+    if !saida_y.is_null() {
+        // SAFETY: contrato acima.
+        unsafe { *saida_y = cy };
+    }
+}
+
+/// 1 se precisa despejar aba inativa antes de criar a nova (LRU).
+#[no_mangle]
+pub extern "C" fn jaci_cache_precisa_despejar(
+    abas_vivas: i32,
+    webs_vivas: i32,
+    nova_eh_aba: i32,
+    nova_eh_player: i32,
+    inativas_alem_protegidas: i32,
+) -> i32 {
+    i32::from(decisoes::cache_precisa_despejar(
+        abas_vivas,
+        webs_vivas,
+        nova_eh_aba != 0,
+        nova_eh_player != 0,
+        inativas_alem_protegidas,
+    ))
+}
+
+/// Vítima do LRU a partir da ordem de uso codificada
+/// (0 início, 1 shorts, 2 music, 3 você, 4 player); -1 ninguém.
+///
+/// # Safety
+/// SAFETY: `ordem` nulo ou vetor de `quantidade` i32 válido.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_cache_vitima(
+    ordem: *const i32,
+    quantidade: usize,
+    ativa: i32,
+    nascendo: i32,
+) -> i32 {
+    if ordem.is_null() || quantidade == 0 || quantidade > 64 {
+        return -1;
+    }
+    // SAFETY: contrato acima; teto de 64 códigos conferido.
+    let codigos = unsafe { std::slice::from_raw_parts(ordem, quantidade) };
+    decisoes::cache_vitima(codigos, ativa, nascendo)
+}
+
+/// Decisão OTA: 0 recusar, 1 instalar nova, 2 reparar mesma.
+#[no_mangle]
+pub extern "C" fn jaci_ota_decisao(
+    versao_manifesto: i32,
+    versao_instalada: i32,
+    versao_embutida: i32,
+    bloqueada: i32,
+    precisa_reparo: i32,
+) -> i32 {
+    ota::decisao_instalar(
+        versao_manifesto,
+        versao_instalada,
+        versao_embutida,
+        bloqueada != 0,
+        precisa_reparo != 0,
+    )
+}
+
+/// 1 se o circuit-breaker OTA bloqueia (após 3 aberturas sem
+/// saúde — a 3ª ainda usa — ou 2 falhas seguidas).
+#[no_mangle]
+pub extern "C" fn jaci_ota_breaker_bloqueia(
+    tentativas_incluindo_atual: i32,
+    falhas_seguidas: i32,
+) -> i32 {
+    i32::from(ota::breaker_bloqueia(
+        tentativas_incluindo_atual,
+        falhas_seguidas,
+    ))
+}
+
+/// Escolha do pacote OTA local: 0 embutido, 1 instalada,
+/// 2 anterior, 3 legado (completude/hash conferidos pela casca).
+#[no_mangle]
+pub extern "C" fn jaci_ota_escolher_pacote(
+    instalada: i32,
+    anterior: i32,
+    embutida: i32,
+    instalada_bloqueada: i32,
+    instalada_completa: i32,
+    anterior_bloqueada: i32,
+    anterior_completa: i32,
+    legado_completo: i32,
+) -> i32 {
+    ota::escolher_pacote(
+        instalada,
+        anterior,
+        embutida,
+        instalada_bloqueada != 0,
+        instalada_completa != 0,
+        anterior_bloqueada != 0,
+        anterior_completa != 0,
+        legado_completo != 0,
+    )
+}
+
+/// Versão dos scripts embutidos (= pacote OTA), fonte única.
+#[no_mangle]
+pub extern "C" fn jaci_versao_embutida() -> i32 {
+    ota::VERSAO_EMBUTIDA
+}
+
+/// SHA-256 hex de um texto (hash OTA/content-blocker no Rust,
+/// casca não reimplementa). Liberar com `jaci_liberar_texto`.
+///
+/// # Safety
+/// SAFETY: `texto` string C válida ou nulo; `tamanho` nulo/gravável.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_hash_hex(texto: *const c_char, tamanho: *mut usize) -> *mut u8 {
+    // SAFETY: contrato acima.
+    let texto = unsafe { texto_c(texto) };
+    entregar_texto(move || ota::hash_hex(texto.as_bytes()), tamanho)
+}
+
+/// Chip ativo normalizado: -1 nenhum, 0 Início, 1 Inscrições,
+/// 2 Música, 3 Ao vivo, 4 Podcasts, 5 Mais.
+///
+/// # Safety
+/// SAFETY: ponteiros nulos ou strings C válidas terminadas em NUL.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_chip_ativo(
+    host: *const c_char,
+    caminho: *const c_char,
+    query: *const c_char,
+) -> i32 {
+    // SAFETY: contrato acima.
+    let (host, caminho, query) = unsafe { (texto_c(host), texto_c(caminho), texto_c(query)) };
+    std::panic::catch_unwind(|| decisoes::chip_ativo(&host, &caminho, &query)).unwrap_or(-1)
+}
+
+/// 1 se host+caminho fica dentro do app (login/reCAPTCHA/youtu.be
+/// inclusos; google.com genérico fora).
+///
+/// # Safety
+/// SAFETY: ponteiros nulos ou strings C válidas terminadas em NUL.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_dentro_do_app(host: *const c_char, caminho: *const c_char) -> i32 {
+    // SAFETY: contrato acima.
+    let (host, caminho) = unsafe { (texto_c(host), texto_c(caminho)) };
+    std::panic::catch_unwind(|| i32::from(decisoes::dentro_do_app(&host, &caminho))).unwrap_or(0)
+}
+
+/// 1 se é host YouTube de verdade (ponto na fronteira; Music
+/// fora quando `permitir_music` é 0).
+///
+/// # Safety
+/// SAFETY: `host` nulo ou string C válida terminada em NUL.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_host_youtube(host: *const c_char, permitir_music: i32) -> i32 {
+    // SAFETY: contrato acima.
+    let host = unsafe { texto_c(host) };
+    i32::from(decisoes::host_youtube(&host, permitir_music != 0))
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -513,7 +723,7 @@ mod testes {
         assert_eq!(rota_de_caminho("/channel/"), Rota::Outra);
         assert_eq!(rota_de_caminho("/channel/UC123"), Rota::Canal);
         assert_eq!(rota_de_caminho("/@"), Rota::Outra);
-        assert!(jaci_vidro(0).is_finite() && jaci_vidro(99) == 0.0);
+        assert!(jaci_vidro(0).is_finite() && jaci_token(999) == 0.0);
         // Constantes C e &str são a mesma fonte (B61).
         assert_eq!(
             &URL_INICIAL_C[..URL_INICIAL_C.len() - 1],
@@ -564,8 +774,22 @@ mod testes {
         assert!(SCRIPT_LAYOUT.contains("YouTube App iOS"));
         assert!(SCRIPT_LAYOUT.len() > 10_000);
         // Coerência de versão: selo/diag dos scripts embutidos são
-        // a mesma versão do OTA v17 (versaoEmbutida na casca).
-        assert!(SCRIPT_LAYOUT.contains("Jaci OTA v17"));
-        assert!(bloqueio::SCRIPT_PLAYER.contains("script: 17"));
+        // a mesma versão do OTA (versaoEmbutida vem do Rust).
+        assert!(SCRIPT_LAYOUT.contains(&format!("Jaci OTA v{}", ota::VERSAO_EMBUTIDA)));
+        assert!(bloqueio::SCRIPT_PLAYER.contains(&format!("script: {}", ota::VERSAO_EMBUTIDA)));
+        // Embutido = OTA byte a byte (hash): pacote velho ou
+        // script editado sem republicar o OTA não passa no gate.
+        assert_eq!(
+            ota::hash_hex(SCRIPT_LAYOUT.as_bytes()),
+            ota::hash_hex(include_bytes!("../../../ota/script-layout.js"))
+        );
+        assert_eq!(
+            ota::hash_hex(bloqueio::SCRIPT_PLAYER.as_bytes()),
+            ota::hash_hex(include_bytes!("../../../ota/script-player.js"))
+        );
+        assert_eq!(
+            ota::hash_hex(bloqueio::FILTROS.as_bytes()),
+            ota::hash_hex(include_bytes!("../../../ota/filtros.txt"))
+        );
     }
 }

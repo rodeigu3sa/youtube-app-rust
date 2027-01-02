@@ -17,6 +17,10 @@
   // duplicam listeners/intervalos/chrome.
   if (window.__jaciLayout) return;
   window.__jaciLayout = true;
+  // Config especificada pelo núcleo Rust (tokens injetados pela
+  // casca antes deste script); no Safari avulso valem os padrões.
+  const CFG = window.__jaciConfig || {};
+  const cfgNum = (v, padrao) => (typeof v === 'number' && isFinite(v) ? v : padrao);
   if (location.hostname === 'music.youtube.com') {
     // Music tem chrome próprio: aqui só some upsell Premium e
     // banner "abrir no app" (vazavam no vídeo de 02/01 07:21).
@@ -119,8 +123,8 @@
     /* Vidro JS = variante Safari declarada (B55): altura 62/raio 31
        espelham os tokens Rust (vidro.rs); transparência .72 é própria
        do Safari (legibilidade sobre o feed), não o .5 do app. */
-    --jaci-vidro:rgba(255,255,255,.72); --jaci-vidro-borda:rgba(0,0,0,.07);
-    --jaci-vidro-altura:62px; --jaci-vidro-raio:31px;
+    --jaci-vidro:rgba(255,255,255,${cfgNum(CFG.transparencia, .72)}); --jaci-vidro-borda:rgba(0,0,0,.07);
+    --jaci-vidro-altura:${cfgNum(CFG.vidroAltura, 62)}px; --jaci-vidro-raio:${cfgNum(CFG.vidroRaio, 31)}px;
     --jaci-topo:env(safe-area-inset-top,0px); --jaci-base:env(safe-area-inset-bottom,0px);
     --jaci-cabecalho:52px; --jaci-feeds:48px;
   }
@@ -196,7 +200,7 @@
     bottom:calc(${respiroRodape} + var(--jaci-base)); height:var(--jaci-vidro-altura); border-radius:var(--jaci-vidro-raio);
     display:flex; align-items:stretch; padding:5px; box-sizing:border-box;
     background:var(--jaci-vidro); border:.5px solid var(--jaci-vidro-borda);
-    -webkit-backdrop-filter:blur(26px) saturate(190%); backdrop-filter:blur(26px) saturate(190%);
+    -webkit-backdrop-filter:blur(${cfgNum(CFG.vidroBlur, 26)}px) saturate(${cfgNum(CFG.vidroSaturate, 190)}%); backdrop-filter:blur(${cfgNum(CFG.vidroBlur, 26)}px) saturate(${cfgNum(CFG.vidroSaturate, 190)}%);
     box-shadow:0 10px 34px rgba(0,0,0,.14), inset 0 .5px 0 rgba(255,255,255,.65);
     font-family:-apple-system,"SF Pro Text",Roboto,system-ui,sans-serif; user-select:none; -webkit-user-select:none;
   }
@@ -217,7 +221,7 @@
   #jaci-folha-fundo{ position:fixed; inset:0; z-index:2147483002; background:rgba(0,0,0,.32); display:none; }
   #jaci-folha{ position:fixed; z-index:2147483003; left:10px; right:10px; bottom:calc(10px + var(--jaci-base));
     background:rgba(250,250,250,.96); border-radius:22px; padding:10px 0 6px; display:none;
-    -webkit-backdrop-filter:blur(26px) saturate(190%); backdrop-filter:blur(26px) saturate(190%);
+    -webkit-backdrop-filter:blur(${cfgNum(CFG.vidroBlur, 26)}px) saturate(${cfgNum(CFG.vidroSaturate, 190)}%); backdrop-filter:blur(${cfgNum(CFG.vidroBlur, 26)}px) saturate(${cfgNum(CFG.vidroSaturate, 190)}%);
     font-family:-apple-system,"SF Pro Text",Roboto,system-ui,sans-serif; color:var(--jaci-texto);
     box-shadow:0 18px 50px rgba(0,0,0,.25); }
   #jaci-folha.jaci-aberta, #jaci-folha-fundo.jaci-aberta{ display:block; }
@@ -393,7 +397,7 @@
     chromeMontado = true;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci OTA v17 ✓');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v18 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);
@@ -687,7 +691,11 @@
     document.addEventListener('click', (e) => {
       const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
       if (!a) return;
+      // Clique sintético da própria casca (SPA mesmo site/relacionado):
+      // ignorar, senão a ponte reabre o vídeo em loop.
+      if (a.dataset && a.dataset.jaciSintetico) return;
       let u; try { u = new URL(a.href); } catch { return; }
+      if (u.protocol !== 'https:') return;
       if (!/(^|\.)youtube\.com$/.test(u.hostname)) return;
       // Music/Você vão pra aba própria, nunca navegam a aba atual.
       if ((u.hostname === 'music.youtube.com' ||
@@ -708,44 +716,76 @@
     // a casca recebe dy contínuo (offset nativo), limiar minimiza,
     // soltar antes/cancelar volta animado. Horizontal (scrub) e
     // rolagem normal não disparam.
-    let toqueY = null, toqueX = null, arrastando = false, ultimoDy = 0;
+    let toqueId = null, toqueY = null, toqueX = null, arrastando = false, ultimoDy = 0;
+    const dyClamp = (dy) => Math.max(0, Math.min(dy, window.innerHeight || dy));
     document.addEventListener('touchstart', (e) => {
-      const t = e.touches && e.touches[0];
-      toqueY = t ? t.clientY : null; toqueX = t ? t.clientX : null;
+      // Segundo dedo durante o arrasto cancela o gesto (fim
+      // cancelado pra casca voltar animado), nunca sequestra o dy.
+      if (toqueId !== null) {
+        if (arrastando && ponte('jaciArrastar')) {
+          ponte('jaciArrastar').postMessage(
+            { dy: ultimoDy, fim: true, cancelado: true });
+        }
+        toqueId = null; toqueY = null; arrastando = false; ultimoDy = 0;
+        return;
+      }
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      toqueId = t.identifier; toqueY = t.clientY; toqueX = t.clientX;
       arrastando = false; ultimoDy = 0;
     }, { passive: true });
     document.addEventListener('touchmove', (e) => {
-      if (toqueY === null || rotaAtual() !== 'assistir' || window.scrollY > 5) return;
-      const t = e.touches && e.touches[0]; if (!t) return;
-      const dy = t.clientY - toqueY, dx = t.clientX - toqueX;
-      if (dy > 8 && dy > Math.abs(dx) * 1.5 && ponte('jaciArrastar')) {
-        arrastando = true; ultimoDy = dy;
+      if (toqueId === null || rotaAtual() !== 'assistir' ||
+          window.scrollY > cfgNum(CFG.gestoScrollTopo, 5)) return;
+      const t = [...(e.changedTouches || [])]
+        .find((x) => x.identifier === toqueId);
+      if (!t) return;
+      const dy = dyClamp(t.clientY - toqueY), dx = t.clientX - toqueX;
+      // dy sempre atualizado/clampado: voltar o dedo antes de
+      // soltar desfaz o limiar (fim usa o dy atual, não o pico).
+      ultimoDy = dy;
+      if ((arrastando || (dy > cfgNum(CFG.gestoDyMinimo, 8) &&
+          dy > Math.abs(dx) * cfgNum(CFG.gestoRazaoVertical, 1.5))) &&
+          ponte('jaciArrastar')) {
+        arrastando = true;
         ponte('jaciArrastar').postMessage({ dy: dy, fim: false });
       }
     }, { passive: true });
-    const fimArrasto = (cancelado) => {
+    const fimArrasto = (e, cancelado) => {
+      const t = [...(e.changedTouches || [])]
+        .find((x) => x.identifier === toqueId);
+      if (!t && toqueId !== null && !cancelado) return;
+      // Fim com o dy atual do dedo que soltou (clampado).
+      if (t && toqueY !== null) ultimoDy = dyClamp(t.clientY - toqueY);
       if (arrastando && ponte('jaciArrastar')) {
         ponte('jaciArrastar').postMessage(
           { dy: ultimoDy, fim: true, cancelado: !!cancelado });
       }
-      toqueY = null; arrastando = false; ultimoDy = 0;
+      toqueId = null; toqueY = null; arrastando = false; ultimoDy = 0;
     };
-    document.addEventListener('touchend', () => fimArrasto(false), { passive: true });
-    document.addEventListener('touchcancel', () => fimArrasto(true), { passive: true });
+    document.addEventListener('touchend', (e) => fimArrasto(e, false), { passive: true });
+    document.addEventListener('touchcancel', (e) => fimArrasto(e, true), { passive: true });
     // Casca liga/desliga o modo mini (CSS acima preenche o cartão).
     // Expandir restaura o scroll de onde estava, não o topo.
-    let scrollAntesMini = 0;
+    let scrollAntesMini = 0, videoAntesMini = '';
     window.__jaciMini = (ligar) => {
+      const videoAtual = location.pathname + location.search;
       if (ligar) {
-        if (document.documentElement.dataset.jaciMini !== '1') {
+        if (document.documentElement.dataset.jaciMini !== '1' ||
+            videoAntesMini !== videoAtual) {
+          // Scroll amarrado ao vídeo: relacionado trocado no mini
+          // não herda o scroll do vídeo anterior ao expandir.
           scrollAntesMini = window.scrollY;
+          videoAntesMini = videoAtual;
         }
         document.documentElement.dataset.jaciMini = '1';
         window.scrollTo(0, 0);
       } else {
         delete document.documentElement.dataset.jaciMini;
-        if (scrollAntesMini > 0) window.scrollTo(0, scrollAntesMini);
-        scrollAntesMini = 0;
+        if (scrollAntesMini > 0 && videoAntesMini === videoAtual) {
+          window.scrollTo(0, scrollAntesMini);
+        }
+        scrollAntesMini = 0; videoAntesMini = '';
       }
     };
   }
