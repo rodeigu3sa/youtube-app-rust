@@ -143,7 +143,7 @@
   /* ---------- barra flutuante de vidro ---------- */
   #jaci-barra{
     position:fixed; z-index:2147483001; left:32px; right:32px;
-    bottom:calc(${respiroRodape} + var(--jaci-base)); height:58px; border-radius:29px;
+    bottom:calc(${respiroRodape} + var(--jaci-base)); height:62px; border-radius:31px;
     display:flex; align-items:stretch; padding:5px; box-sizing:border-box;
     background:var(--jaci-vidro); border:.5px solid var(--jaci-vidro-borda);
     -webkit-backdrop-filter:blur(26px) saturate(190%); backdrop-filter:blur(26px) saturate(190%);
@@ -160,8 +160,8 @@
   .jaci-aba.jaci-ativo{ background:rgba(0,0,0,.055); }
   html[data-jaci-rota="shorts"] .jaci-aba.jaci-ativo{ background:rgba(255,255,255,.20); }
   .jaci-aba.jaci-ativo svg.jaci-preenchido{ fill:currentColor; }
-  .jaci-entrar{font-size:14px;font-weight:600;color:#065fd4;text-decoration:none;padding:6px 10px;border:1px solid #d9d9d9;border-radius:999px} .jaci-avatar{ width:27px; height:27px; border-radius:50%; object-fit:cover; display:block; background:#d9d9d9; }
-  .jaci-aba.jaci-ativo .jaci-entrar{font-size:14px;font-weight:600;color:#065fd4;text-decoration:none;padding:6px 10px;border:1px solid #d9d9d9;border-radius:999px} .jaci-avatar{ box-shadow:0 0 0 1.6px currentColor; }
+  .jaci-entrar{font-size:14px;font-weight:600;color:#065fd4;text-decoration:none;height:32px;line-height:30px;padding:0 12px;border:1px solid #d9d9d9;border-radius:999px;box-sizing:border-box} .jaci-rotulo{font-size:10px;line-height:12px;font-weight:500} .jaci-aba{flex-direction:column;gap:1px} .jaci-aba svg{width:24px;height:24px} :focus-visible{outline:2px solid #065fd4;outline-offset:2px} @media (prefers-color-scheme:dark){:root{--jaci-bg:#0f0f0f;--jaci-texto:#fff;--jaci-sec:#aaa;--jaci-chip:#272727;--jaci-selecionado:#272727;--jaci-vidro:rgba(28,28,30,.66);--jaci-vidro-borda:rgba(255,255,255,.14)} #jaci-cabecalho,#jaci-feeds{background:rgba(15,15,15,.94)} #jaci-folha{background:rgba(28,28,30,.96)}} @media (prefers-reduced-motion:reduce){*{transition:none!important}} .jaci-avatar{ width:27px; height:27px; border-radius:50%; object-fit:cover; display:block; background:#d9d9d9; }
+  .jaci-aba.jaci-ativo .jaci-entrar{font-size:14px;font-weight:600;color:#065fd4;text-decoration:none;height:32px;line-height:30px;padding:0 12px;border:1px solid #d9d9d9;border-radius:999px;box-sizing:border-box} .jaci-rotulo{font-size:10px;line-height:12px;font-weight:500} .jaci-aba{flex-direction:column;gap:1px} .jaci-aba svg{width:24px;height:24px} :focus-visible{outline:2px solid #065fd4;outline-offset:2px} @media (prefers-color-scheme:dark){:root{--jaci-bg:#0f0f0f;--jaci-texto:#fff;--jaci-sec:#aaa;--jaci-chip:#272727;--jaci-selecionado:#272727;--jaci-vidro:rgba(28,28,30,.66);--jaci-vidro-borda:rgba(255,255,255,.14)} #jaci-cabecalho,#jaci-feeds{background:rgba(15,15,15,.94)} #jaci-folha{background:rgba(28,28,30,.96)}} @media (prefers-reduced-motion:reduce){*{transition:none!important}} .jaci-avatar{ box-shadow:0 0 0 1.6px currentColor; }
 
   /* folha do botão + (Criar) */
   #jaci-folha-fundo{ position:fixed; inset:0; z-index:2147483002; background:rgba(0,0,0,.32); display:none; }
@@ -295,7 +295,6 @@
           <span class="jaci-play"><svg viewBox="0 0 24 24"><path d="M7 4.8v14.4L19 12Z"/></svg></span>
           <span class="jaci-nome">YouTube</span>
         </a>
-        <a class="jaci-icone-topo" href="${ROTAS.notificacoes}" aria-label="Mensagens">${icone.mensagens}<span class="jaci-badge" id="jaci-badge-msg" hidden></span></a>
         <a class="jaci-icone-topo" href="${ROTAS.notificacoes}" aria-label="Notificações">${icone.sino}<span class="jaci-badge" id="jaci-badge-sino" hidden></span></a>
         <a class="jaci-entrar" href="${ROTAS.entrar}">Entrar</a>
         <button class="jaci-icone-topo" id="jaci-busca" type="button" aria-label="Pesquisar">${icone.busca}</button>`);
@@ -305,7 +304,7 @@
         const alvo = document.querySelector(
           'ytm-mobile-topbar-renderer button[aria-label*="esquis"], ytm-mobile-topbar-renderer button[aria-label*="earch"], .mobile-topbar-header .icon-button');
         if (alvo) { alvo.click(); return; }
-        location.href = '/results?search_query=';
+        const q=prompt('Pesquisar no YouTube'); if(q) location.href='/results?search_query='+encodeURIComponent(q);
       });
     }
 
@@ -326,11 +325,11 @@
     if (OPCOES.barraFlutuante) {
       const src = avatarSalvo();
       const barra = el('nav', 'jaci-barra', `
-        <a class="jaci-aba" data-jaci-aba="inicio" href="${ROTAS.inicio}" aria-label="Início">${icone.casa}</a>
-        <a class="jaci-aba" data-jaci-aba="shorts" href="${ROTAS.shorts}" aria-label="Shorts">${icone.shorts}</a>
-        <button class="jaci-aba" id="jaci-criar" type="button" aria-label="Criar">${icone.mais}</button>
+        <a class="jaci-aba" data-jaci-aba="inicio" href="${ROTAS.inicio}" aria-label="Início">${icone.casa}<span class="jaci-rotulo">Início</span></a>
+        <a class="jaci-aba" data-jaci-aba="shorts" href="${ROTAS.shorts}" aria-label="Shorts">${icone.shorts}<span class="jaci-rotulo">Shorts</span></a>
+        <button class="jaci-aba" id="jaci-criar" type="button" aria-label="Criar">${icone.mais}<span class="jaci-rotulo">Criar</span></button>
         <a class="jaci-aba" data-jaci-aba="voce" href="${ROTAS.voce}" aria-label="Você">${
-          src ? `<img class="jaci-avatar" id="jaci-avatar" src="${src}" alt="">` : `<span id="jaci-avatar">${icone.pessoa}</span>`}</a>`);
+          src ? `<img class="jaci-avatar" id="jaci-avatar" src="${src}" alt="">` : `<span id="jaci-avatar">${icone.pessoa}</span>`}<span class="jaci-rotulo">Você</span></a>`);
       document.body.appendChild(barra);
 
       const fundo = el('div', 'jaci-folha-fundo');
@@ -340,7 +339,7 @@
         <a href="${ROTAS.shorts}">${icone.shorts}<span>Assistir Shorts</span></a>
         <a href="${ROTAS.aoVivoStudio}">${icone.vivo}<span>Transmitir ao vivo</span></a>
         <p class="jaci-nota">Gravar Short/postagem pela câmera é função do app nativo; na web o envio vai pelo YouTube Studio.</p>`);
-      document.body.append(fundo, folha);
+      folha.setAttribute('role','dialog'); folha.setAttribute('aria-modal','true'); folha.setAttribute('aria-label','Criar'); document.body.append(fundo, folha); document.addEventListener('keydown',(e)=>{if(e.key==='Escape')fechar();}); fundo.addEventListener('click',fechar);
       const fechar = () => { folha.classList.remove('jaci-aberta'); fundo.classList.remove('jaci-aberta'); };
       barra.querySelector('#jaci-criar').addEventListener('click', () => {
         folha.classList.add('jaci-aberta'); fundo.classList.add('jaci-aberta');
@@ -496,7 +495,7 @@
   let agendado = 0;
   const agendar = () => {
     if (agendado) return;
-    agendado = setTimeout(() => { agendado = 0; aplicarCss(); montarChrome(); ligarChrome(); sincronizar(); }, 120);
+    agendado = setTimeout(() => { agendado = 0; aplicarCss(); montarChrome(); ligarChrome(); sincronizar(); const av=document.querySelector('#jaci-avatar img,img#jaci-avatar,.topbar-menu-button-avatar-button img'); const ent=document.querySelector('.jaci-entrar'); if(ent) ent.style.display=(av||avatarSalvo())?'none':''; }, 120);
   };
 
   // banner "Abrir no app" do Safari nasce da meta apple-itunes-app:
@@ -521,5 +520,5 @@
   history.pushState = function (...args) { const r = empurrar.apply(this, args); agendar(); return r; };
   history.replaceState = function (...args) { const r = substituir.apply(this, args); agendar(); return r; };
 
-  new MutationObserver(agendar).observe(document.documentElement, { childList: true, subtree: true });
+  const alvoObs=document.querySelector('ytm-app')||document.body||document.documentElement; new MutationObserver(agendar).observe(alvoObs,{childList:true,subtree:false}); setInterval(agendar,4000);
 })();

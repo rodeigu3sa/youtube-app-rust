@@ -37,7 +37,7 @@
       return fetchOriginal.apply(this, arguments).then(function (resp) {
         try {
           var url = (resp && resp.url) || '';
-          if (url.indexOf('/youtubei/v1/player') === -1 && url.indexOf('/get_video_info') === -1) {
+          if (!/\/youtubei\/v1\/(player|next|get_watch)/.test(url) && url.indexOf('/get_video_info') === -1) {
             return resp;
           }
           return resp.clone().json().then(function (json) {
@@ -58,6 +58,13 @@
     if (typeof texto === 'string' && texto.indexOf('adPlacements') !== -1) limpar(obj);
     return obj;
   };
+
+
+  // Reforço: XHR + get_watch/next + skip/mute vazamento
+  var xhrOpen=XMLHttpRequest.prototype.open, xhrSend=XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open=function(m,u){this.__jaciUrl=u;return xhrOpen.apply(this,arguments);};
+  XMLHttpRequest.prototype.send=function(){var x=this; if(x.__jaciUrl&&/youtubei\/v1\/(player|next|get_watch)/.test(x.__jaciUrl)){x.addEventListener('readystatechange',function(){if(x.readyState===4){try{var j=JSON.parse(x.responseText);limpar(j);window.__jaciResposta=j;}catch(e){}}});} return xhrSend.apply(this,arguments);};
+  setInterval(function(){var b=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,button[aria-label*="Pular"],button[aria-label*="Skip"]'); if(b)b.click(); var ad=document.querySelector('.ad-showing video, .ytp-ad-player-overlay'); var v=document.querySelector('video'); if(ad&&v){v.muted=true; if(isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.5){try{v.currentTime=v.duration-0.1;}catch(e){}}}},800);
 
   // Diálogo anti-bloqueador: fecha e retoma
   function vigiarDialogo() {
