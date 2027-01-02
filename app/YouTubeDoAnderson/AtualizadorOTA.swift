@@ -23,8 +23,8 @@ enum AtualizadorOTA {
             let base = String(cString: jaci_url_ota())
             guard let urlManifesto = URL(string: base + "manifest.json"),
                   let urlAssinatura = URL(string: base + "manifest.sig"),
-                  let (dadosManifesto, _) = try? await URLSession.shared.data(from: URLRequest(url:urlManifesto,cachePolicy:.reloadIgnoringLocalCacheData)),
-                  let (dadosAssinatura, _) = try? await URLSession.shared.data(from: URLRequest(url:urlAssinatura,cachePolicy:.reloadIgnoringLocalCacheData)),
+                  let (dadosManifesto, _) = try? await URLSession.shared.data(for: URLRequest(url:urlManifesto,cachePolicy:.reloadIgnoringLocalCacheData)),
+                  let (dadosAssinatura, _) = try? await URLSession.shared.data(for: URLRequest(url:urlAssinatura,cachePolicy:.reloadIgnoringLocalCacheData)),
                   let manifesto = String(data: dadosManifesto, encoding: .utf8),
                   let assinatura = String(data: dadosAssinatura, encoding: .utf8),
                   jaci_ota_valido(manifesto, assinatura) == 1,
@@ -46,7 +46,7 @@ enum AtualizadorOTA {
                 guard let nome = arquivo["nome"], permitidos.contains(nome),
                       let esperado = arquivo["sha256"],
                       let url = URL(string: base + nome),
-                      let (dados, _) = try? await URLSession.shared.data(from: URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData))
+                      let (dados, _) = try? await URLSession.shared.data(for: URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData))
                 else { return }
                 guard !dados.isEmpty, dados.count <= 2_000_000 else { return }
                 let hash = SHA256.hash(data: dados)
