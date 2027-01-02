@@ -40,12 +40,12 @@ enum EstadoPlayer {
 /// Springs dos tokens Rust (response/damping provados; a
 /// conversão duration/bounce liquid-rust está declarada no núcleo).
 func springIlha() -> Animation {
-    .spring(response: jaci_token(TOKEN_SPRING_ILHA_RESPOSTA),
-            dampingFraction: jaci_token(TOKEN_SPRING_ILHA_AMORTECIMENTO))
+    .spring(response: jaci_token(Int32(TOKEN_SPRING_ILHA_RESPOSTA)),
+            dampingFraction: jaci_token(Int32(TOKEN_SPRING_ILHA_AMORTECIMENTO)))
 }
 func springPlayer() -> Animation {
-    .spring(response: jaci_token(TOKEN_SPRING_PLAYER_RESPOSTA),
-            dampingFraction: jaci_token(TOKEN_SPRING_PLAYER_AMORTECIMENTO))
+    .spring(response: jaci_token(Int32(TOKEN_SPRING_PLAYER_RESPOSTA)),
+            dampingFraction: jaci_token(Int32(TOKEN_SPRING_PLAYER_AMORTECIMENTO)))
 }
 
 /// Springs liquid-rust da ilha: duration/bounce dos tokens
@@ -55,11 +55,11 @@ func springPlayer() -> Animation {
 func springLiquidIlha(recolhida: Bool) -> Animation {
     .spring(
         response: jaci_spring_resposta(jaci_token(
-            recolhida ? TOKEN_LIQUID_SPRING_COLAPSAR_DURACAO
-                : TOKEN_LIQUID_SPRING_EXPANDIR_DURACAO)),
+            recolhida ? Int32(TOKEN_LIQUID_SPRING_COLAPSAR_DURACAO)
+                : Int32(TOKEN_LIQUID_SPRING_EXPANDIR_DURACAO))),
         dampingFraction: jaci_spring_amortecimento(jaci_token(
-            recolhida ? TOKEN_LIQUID_SPRING_COLAPSAR_BOUNCE
-                : TOKEN_LIQUID_SPRING_EXPANDIR_BOUNCE)))
+            recolhida ? Int32(TOKEN_LIQUID_SPRING_COLAPSAR_BOUNCE)
+                : Int32(TOKEN_LIQUID_SPRING_EXPANDIR_BOUNCE))))
 }
 
 /// Ponte pra UI nativa alcançar as webviews e mostrar falha.
@@ -167,15 +167,15 @@ final class PonteWeb: ObservableObject {
         // transparenciaJS é o alpha CSS .72 do vidro JS (token
         // próprio), não o slider .5 do glassEffect nativo.
         let configJS = "window.__jaciConfig={"
-            + "transparenciaJS:\(jaci_token(TOKEN_VIDRO_ALPHA_JS)),"
-            + "vidroAltura:\(jaci_token(TOKEN_VIDRO_ALTURA_ILHA)),"
-            + "vidroRaio:\(jaci_token(TOKEN_VIDRO_RAIO_ILHA)),"
-            + "vidroBlur:\(jaci_token(TOKEN_VIDRO_BLUR_FALLBACK)),"
-            + "vidroSaturate:\(jaci_token(TOKEN_VIDRO_SATURATE_FALLBACK)),"
-            + "gestoDyMinimo:\(jaci_token(TOKEN_GESTO_JS_DY_MINIMO)),"
-            + "gestoRazaoVertical:\(jaci_token(TOKEN_GESTO_JS_RAZAO_VERTICAL)),"
-            + "gestoScrollTopo:\(jaci_token(TOKEN_GESTO_JS_SCROLL_TOPO)),"
-            + "gestoLimiarDy:\(jaci_token(TOKEN_GESTO_LIMIAR_DY))};"
+            + "transparenciaJS:\(jaci_token(Int32(TOKEN_VIDRO_ALPHA_JS))),"
+            + "vidroAltura:\(jaci_token(Int32(TOKEN_VIDRO_ALTURA_ILHA))),"
+            + "vidroRaio:\(jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA))),"
+            + "vidroBlur:\(jaci_token(Int32(TOKEN_VIDRO_BLUR_FALLBACK))),"
+            + "vidroSaturate:\(jaci_token(Int32(TOKEN_VIDRO_SATURATE_FALLBACK))),"
+            + "gestoDyMinimo:\(jaci_token(Int32(TOKEN_GESTO_JS_DY_MINIMO))),"
+            + "gestoRazaoVertical:\(jaci_token(Int32(TOKEN_GESTO_JS_RAZAO_VERTICAL))),"
+            + "gestoScrollTopo:\(jaci_token(Int32(TOKEN_GESTO_JS_SCROLL_TOPO))),"
+            + "gestoLimiarDy:\(jaci_token(Int32(TOKEN_GESTO_LIMIAR_DY)))};"
         config.userContentController.addUserScript(WKUserScript(
             source: configJS,
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
@@ -375,7 +375,7 @@ final class PonteWeb: ObservableObject {
             carregarUmaVez()
         }
         DispatchQueue.main.asyncAfter(
-            deadline: .now() + jaci_token(TOKEN_CONTENT_BLOCKER_ESPERA_S)) { carregarUmaVez() }
+            deadline: .now() + jaci_token(Int32(TOKEN_CONTENT_BLOCKER_ESPERA_S))) { carregarUmaVez() }
     }
 
     /// Pré-aquece as outras abas depois da Home carregar, uma por
@@ -387,7 +387,7 @@ final class PonteWeb: ObservableObject {
         let ordem: [AbaApp] = [.voce, .music] // Shorts é pesado/autoplay: nasce no 1º toque
         for (indice, aba) in ordem.enumerated() {
             DispatchQueue.main.asyncAfter(
-                deadline: .now() + jaci_token(TOKEN_PREAQUECER_STAGGER_S) * Double(indice + 1)
+                deadline: .now() + jaci_token(Int32(TOKEN_PREAQUECER_STAGGER_S)) * Double(indice + 1)
             ) { [weak self] in
                 _ = self?.webView(para: aba.rawValue)
             }
@@ -405,7 +405,7 @@ final class PonteWeb: ObservableObject {
         let config = WKSnapshotConfiguration()
         config.snapshotWidth = NSNumber(
             value: Double(min(web.bounds.width,
-                              CGFloat(jaci_token(TOKEN_SNAPSHOT_LARGURA_MAXIMA)))))
+                              CGFloat(jaci_token(Int32(TOKEN_SNAPSHOT_LARGURA_MAXIMA))))))
         config.afterScreenUpdates = false
         web.takeSnapshot(with: config) { [weak self] imagem, _ in
             guard let self, self.geracaoSnapshot[chave] == geracao else { return }
@@ -534,7 +534,7 @@ final class PonteWeb: ObservableObject {
                 let js = "(()=>{const a=document.createElement('a');a.href=\(url.absoluteString.debugDescription);a.dataset.jaciSintetico='1';a.style.display='none';document.body.appendChild(a);a.click();a.remove();return true})()"
                 player.evaluateJavaScript(js) { _, _ in
                     DispatchQueue.main.asyncAfter(
-                        deadline: .now() + jaci_token(TOKEN_FALLBACK_SPA_S)) {
+                        deadline: .now() + jaci_token(Int32(TOKEN_FALLBACK_SPA_S))) {
                         if player.url?.absoluteString != url.absoluteString {
                             player.load(URLRequest(url: url))
                         }

@@ -80,8 +80,8 @@ final class GerenciadorDownloads: ObservableObject {
     /// total, em vez do padrão que espera quase pra sempre.
     private lazy var sessao: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = jaci_token(TOKEN_TIMEOUT_DOWNLOAD_PEDIDO_S)
-        config.timeoutIntervalForResource = jaci_token(TOKEN_TIMEOUT_DOWNLOAD_RECURSO_S)
+        config.timeoutIntervalForRequest = jaci_token(Int32(TOKEN_TIMEOUT_DOWNLOAD_PEDIDO_S))
+        config.timeoutIntervalForResource = jaci_token(Int32(TOKEN_TIMEOUT_DOWNLOAD_RECURSO_S))
         config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }()
@@ -156,7 +156,7 @@ final class GerenciadorDownloads: ObservableObject {
         let livre = (try? pasta.resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage ?? 0
-        let margem = Int64(jaci_token(TOKEN_DOWNLOAD_MARGEM_ESPACO))
+        let margem = Int64(jaci_token(Int32(TOKEN_DOWNLOAD_MARGEM_ESPACO)))
         guard livre > min(bytes, Int64.max / 2) + margem else {
             throw NSError(domain: "download", code: 5, userInfo: [
                 NSLocalizedDescriptionKey:
@@ -295,7 +295,7 @@ final class GerenciadorDownloads: ObservableObject {
             guard let url = componentes.url else { tentar(i + 1); return }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
-            req.timeoutInterval = jaci_token(TOKEN_TIMEOUT_DOWNLOAD_INNERTUBE_S)
+            req.timeoutInterval = jaci_token(Int32(TOKEN_TIMEOUT_DOWNLOAD_INNERTUBE_S))
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             // Chave em header, não na URL (não vaza em log/diag).
             if !chave.isEmpty {
@@ -396,7 +396,7 @@ final class GerenciadorDownloads: ObservableObject {
         _ url: URL, extensao: String, aoProgredir: @escaping (Double) -> Void
     ) async throws -> URL {
         var pedido = URLRequest(url: url)
-        pedido.timeoutInterval = jaci_token(TOKEN_TIMEOUT_DOWNLOAD_PEDIDO_S)
+        pedido.timeoutInterval = jaci_token(Int32(TOKEN_TIMEOUT_DOWNLOAD_PEDIDO_S))
         // Caixa local desta tarefa (vídeo e áudio em paralelo não
         // se misturam): a completion roda fora da MainActor e só
         // toca FileManager + a continuação guardada aqui.
@@ -554,7 +554,7 @@ final class GerenciadorDownloads: ObservableObject {
         let f = Fracoes()
         func avancar() {
             guard geracao == geracaoProgresso, progresso != nil else { return }
-            progresso = (f.video + f.audio) * jaci_token(TOKEN_DOWNLOAD_PROGRESSO_PESO)
+            progresso = (f.video + f.audio) * jaci_token(Int32(TOKEN_DOWNLOAD_PROGRESSO_PESO))
         }
         let tarefaVideo = Task {
             try await baixarArquivo(uv, extensao: "mp4") { fracao in
@@ -603,7 +603,7 @@ final class GerenciadorDownloads: ObservableObject {
         // Swift importa o 2º parâmetro C com rótulo: otherRange:.
         let intersecao = CMTimeRangeGetIntersection(faixaVideo, otherRange: faixaAudio)
         guard intersecao.duration.isValid, intersecao.duration.isNumeric,
-              intersecao.duration.seconds > jaci_token(TOKEN_MUX_INTERSECAO_MINIMA_S) else {
+              intersecao.duration.seconds > jaci_token(Int32(TOKEN_MUX_INTERSECAO_MINIMA_S)) else {
             throw NSError(domain: "mux", code: 6, userInfo: [
                 NSLocalizedDescriptionKey:
                     "trilhas sem trecho comum aproveitável; tente áudio ou 360p progressivo"])
@@ -630,7 +630,7 @@ final class GerenciadorDownloads: ObservableObject {
         final class EstadoExport { var estourouTempo = false }
         let estado = EstadoExport()
         let vigia = Task { @MainActor in
-            let limite = Date().addingTimeInterval(jaci_token(TOKEN_TIMEOUT_MUX_S))
+            let limite = Date().addingTimeInterval(jaci_token(Int32(TOKEN_TIMEOUT_MUX_S)))
             // .unknown (antes de começar) continua vigiando.
             while exp.status == .exporting || exp.status == .waiting
                 || exp.status == .unknown {
@@ -647,12 +647,12 @@ final class GerenciadorDownloads: ObservableObject {
                     break
                 }
                 if geracao == geracaoProgresso, progresso != nil {
-                    progresso = jaci_token(TOKEN_DOWNLOAD_PROGRESSO_MUX_INICIO)
+                    progresso = jaci_token(Int32(TOKEN_DOWNLOAD_PROGRESSO_MUX_INICIO))
                         + Double(exp.progress)
-                        * (1 - jaci_token(TOKEN_DOWNLOAD_PROGRESSO_MUX_INICIO))
+                        * (1 - jaci_token(Int32(TOKEN_DOWNLOAD_PROGRESSO_MUX_INICIO)))
                 }
                 try? await Task.sleep(nanoseconds: UInt64(
-                        jaci_token(TOKEN_MUX_POLLING_MS) * 1_000_000))
+                        jaci_token(Int32(TOKEN_MUX_POLLING_MS)) * 1_000_000))
             }
         }
         await exp.export()

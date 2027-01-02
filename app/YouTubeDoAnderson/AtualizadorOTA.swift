@@ -27,7 +27,7 @@ enum AtualizadorOTA {
     static let permitidos: Set<String> = ["script-layout.js", "script-player.js", "filtros.txt"]
     /// Limite de falhas do breaker pro status (token Rust; a
     /// decisão de bloquear, aberturas inclusas, é do núcleo).
-    private static var limiteFalhas: Int { Int(jaci_token(TOKEN_OTA_BREAKER_FALHAS)) }
+    private static var limiteFalhas: Int { Int(jaci_token(Int32(TOKEN_OTA_BREAKER_FALHAS))) }
 
     static var pasta: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -80,8 +80,8 @@ enum AtualizadorOTA {
     /// Tamanho mínimo sã por arquivo (filtros legítimo pode ser
     /// pequeno; script não) — limiar por arquivo, não 200 genérico.
     private static func minimo(_ nome: String) -> Int {
-        nome == "filtros.txt" ? Int(jaci_token(TOKEN_OTA_MINIMO_FILTROS))
-            : Int(jaci_token(TOKEN_OTA_MINIMO_SCRIPT))
+        nome == "filtros.txt" ? Int(jaci_token(Int32(TOKEN_OTA_MINIMO_FILTROS)))
+            : Int(jaci_token(Int32(TOKEN_OTA_MINIMO_SCRIPT)))
     }
 
     private static func ler(_ url: URL, nome: String) -> String? {
@@ -305,14 +305,14 @@ enum AtualizadorOTA {
 
     private static func baixar(_ url: URL) async -> Data? {
         var pedido = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        pedido.timeoutInterval = jaci_token(TOKEN_TIMEOUT_OTA_BAIXAR_S)
+        pedido.timeoutInterval = jaci_token(Int32(TOKEN_TIMEOUT_OTA_BAIXAR_S))
         guard let (dados, resposta) = try? await URLSession.shared.data(for: pedido),
               let http = resposta as? HTTPURLResponse, http.statusCode == 200,
               // Redirect final tem que ficar no mesmo host https e
               // não pode ser página HTML de erro/captive portal.
               http.url?.scheme == "https", http.url?.host == url.host,
               http.mimeType != "text/html",
-              dados.count <= Int(jaci_token(TOKEN_OTA_TETO_BYTES)) else { return nil }
+              dados.count <= Int(jaci_token(Int32(TOKEN_OTA_TETO_BYTES))) else { return nil }
         return dados
     }
 
@@ -372,7 +372,7 @@ enum AtualizadorOTA {
             // não true) dentro de faixa sã.
             guard let numeroVersao = json["versao"] as? NSNumber,
                   !["c", "d", "f"].contains(String(cString: numeroVersao.objCType)),
-                  (1...Int(jaci_token(TOKEN_OTA_VERSAO_MAXIMA))).contains(numeroVersao.intValue)
+                  (1...Int(jaci_token(Int32(TOKEN_OTA_VERSAO_MAXIMA)))).contains(numeroVersao.intValue)
             else {
                 definirStatus("verificação falhou: versão do manifesto inválida")
                 return
@@ -402,7 +402,7 @@ enum AtualizadorOTA {
                     definirStatus("atualização v\(versaoNova) abortada: download falhou")
                     return
                 }
-                guard dados.count > minimo(nome), dados.count <= Int(jaci_token(TOKEN_OTA_TETO_BYTES)) else {
+                guard dados.count > minimo(nome), dados.count <= Int(jaci_token(Int32(TOKEN_OTA_TETO_BYTES))) else {
                     definirStatus("atualização v\(versaoNova) abortada: tamanho inválido")
                     return
                 }
