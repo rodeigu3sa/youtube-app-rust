@@ -278,7 +278,7 @@ struct YouTubeDoAndersonApp: App {
     }
 
     @ViewBuilder func chip(_ t: String, _ u: String, _ codigo: Int32) -> some View {
-        let ativo = chipAtivoCodigo == codigo
+        let ativo: Bool = chipAtivoCodigo == codigo
         Button {
             ir(u)
         } label: {
@@ -317,68 +317,10 @@ struct YouTubeDoAndersonApp: App {
     /// player (ou o vídeo, via ponte JS) minimiza sem sair.
     @ViewBuilder func playerOverlay(tamanho: CGSize) -> some View {
         if ponte.playerCriado, ponte.estadoPlayer != .oculto {
-            let mini = ponte.estadoPlayer == .mini
+            let mini: Bool = ponte.estadoPlayer == .mini
             VStack(spacing: 0) {
                 if !mini {
-                    HStack(spacing: 10) {
-                        Capsule().fill(.secondary.opacity(0.5))
-                            .frame(width: 40, height: 5)
-                        Spacer()
-                        // Botões clear sobre o vídeo: foreground
-                        // branco sempre (primary no claro sumia no
-                        // dimming do clear); o .primary do HStack
-                        // abaixo não sobrescreve o de cada botão.
-                        Button { ponte.minimizarPlayer() } label: {
-                            Label("Minimizar", systemImage: "chevron.down")
-                                .font(.caption.bold()).frame(minHeight: 44)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10).vidroCapsula(claro: true)
-                        }
-                        Button { pip() } label: {
-                            Label("PiP", systemImage: "pip.enter")
-                                .font(.caption.bold()).frame(minHeight: 44)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10).vidroCapsula(claro: true)
-                        }
-                        Button {
-                            if let web = ponte.webPlayer {
-                                downloads.pedirOpcoes(da: web)
-                            }
-                        } label: {
-                            Label("Download", systemImage: "arrow.down.circle.fill")
-                                .font(.caption.bold()).frame(minHeight: 44)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10).vidroCapsula(claro: true)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 12)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: CGFloat(jaci_token(Int32(TOKEN_GESTO_DISTANCIA_BARRA))))
-                            .onChanged { gesto in
-                                ponte.arrastandoPlayer = true
-                                ponte.deslocamentoArrastoPlayer = CGFloat(
-                                    jaci_clamp_eixo(
-                                        Double(gesto.translation.height), 0, 2_000))
-                            }
-                            .onEnded { gesto in
-                                ponte.arrastandoPlayer = false
-                                // Limiar ou velocidade (projeção do
-                                // gesto) minimiza; senão volta animado.
-                                if jaci_gesto_minimiza(
-                                    Double(gesto.translation.height),
-                                    Double(gesto.predictedEndTranslation.height),
-                                    0) == 1 {
-                                    ponte.deslocamentoArrastoPlayer = 0
-                                    ponte.minimizarPlayer()
-                                } else {
-                                    withAnimation(springIlha()) {
-                                        ponte.deslocamentoArrastoPlayer = 0
-                                    }
-                                }
-                            }
-                    )
+                    barraSuperiorPlayer
                 }
                 TelaWeb(chave: PonteWeb.chavePlayer)
                     .frame(
@@ -394,42 +336,7 @@ struct YouTubeDoAndersonApp: App {
                         }
                     }
                 if mini {
-                    HStack(spacing: 4) {
-                        Button {
-                            ponte.webPlayer?.evaluateJavaScript(
-                                "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');if(v){v.paused?v.play():v.pause()}})()",
-                                completionHandler: nil)
-                        } label: {
-                            Image(systemName: "playpause.fill")
-                                .frame(width: 44, height: 44)
-                        }.accessibilityLabel("Pausar ou continuar")
-                        Spacer()
-                        Button { ponte.expandirPlayer() } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .frame(width: 44, height: 44)
-                        }.accessibilityLabel("Expandir vídeo")
-                        Button { ponte.fecharPlayer() } label: {
-                            Image(systemName: "xmark")
-                                .frame(width: 44, height: 44)
-                        }.accessibilityLabel("Fechar vídeo")
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 6)
-                    .background(.ultraThinMaterial)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: CGFloat(jaci_token(Int32(TOKEN_GESTO_DISTANCIA_MINI))))
-                            .onChanged { gesto in
-                                arrastoMini = miniClampado(
-                                    CGSize(
-                                        width: arrastoMiniBase.width
-                                            + gesto.translation.width,
-                                        height: arrastoMiniBase.height
-                                            + gesto.translation.height),
-                                    tamanho: tamanho)
-                            }
-                            .onEnded { _ in arrastoMiniBase = arrastoMini }
-                    )
+                    controlesMini(tamanho: tamanho)
                 }
             }
             .frame(
@@ -453,172 +360,145 @@ struct YouTubeDoAndersonApp: App {
         }
     }
 
+    @ViewBuilder private var barraSuperiorPlayer: some View {
+        HStack(spacing: 10) {
+            Capsule().fill(.secondary.opacity(0.5))
+                .frame(width: 40, height: 5)
+            Spacer()
+            // Botões clear sobre o vídeo: foreground
+            // branco sempre (primary no claro sumia no
+            // dimming do clear); o .primary do HStack
+            // abaixo não sobrescreve o de cada botão.
+            botaoBarraPlayer("Minimizar", "chevron.down") {
+                ponte.minimizarPlayer()
+            }
+            botaoBarraPlayer("PiP", "pip.enter") { pip() }
+            botaoBarraPlayer("Download", "arrow.down.circle.fill") {
+                if let web = ponte.webPlayer {
+                    downloads.pedirOpcoes(da: web)
+                }
+            }
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 12)
+        .contentShape(Rectangle())
+        .gesture(gestoBarraPlayer)
+    }
+
+    @ViewBuilder private func botaoBarraPlayer(
+        _ rotulo: String, _ icone: String,
+        acao: @escaping () -> Void) -> some View {
+        Button(action: acao) {
+            Label(rotulo, systemImage: icone)
+                .font(.caption.bold()).frame(minHeight: 44)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10).vidroCapsula(claro: true)
+        }
+    }
+
+    private var gestoBarraPlayer: some Gesture {
+        DragGesture(minimumDistance: CGFloat(jaci_token(Int32(TOKEN_GESTO_DISTANCIA_BARRA))))
+            .onChanged { gesto in
+                ponte.arrastandoPlayer = true
+                ponte.deslocamentoArrastoPlayer = CGFloat(
+                    jaci_clamp_eixo(
+                        Double(gesto.translation.height), 0, 2_000))
+            }
+            .onEnded { gesto in
+                ponte.arrastandoPlayer = false
+                // Limiar ou velocidade (projeção do
+                // gesto) minimiza; senão volta animado.
+                if jaci_gesto_minimiza(
+                    Double(gesto.translation.height),
+                    Double(gesto.predictedEndTranslation.height),
+                    0) == 1 {
+                    ponte.deslocamentoArrastoPlayer = 0
+                    ponte.minimizarPlayer()
+                } else {
+                    withAnimation(springIlha()) {
+                        ponte.deslocamentoArrastoPlayer = 0
+                    }
+                }
+            }
+    }
+
+    @ViewBuilder private func controlesMini(tamanho: CGSize) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                ponte.webPlayer?.evaluateJavaScript(
+                    "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');if(v){v.paused?v.play():v.pause()}})()",
+                    completionHandler: nil)
+            } label: {
+                Image(systemName: "playpause.fill")
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel("Pausar ou continuar")
+            Spacer()
+            Button { ponte.expandirPlayer() } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel("Expandir vídeo")
+            Button { ponte.fecharPlayer() } label: {
+                Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel("Fechar vídeo")
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 6)
+        .background(.ultraThinMaterial)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: CGFloat(jaci_token(Int32(TOKEN_GESTO_DISTANCIA_MINI))))
+                .onChanged { gesto in
+                    arrastoMini = miniClampado(
+                        CGSize(
+                            width: arrastoMiniBase.width
+                                + gesto.translation.width,
+                            height: arrastoMiniBase.height
+                                + gesto.translation.height),
+                        tamanho: tamanho)
+                }
+                .onEnded { _ in arrastoMiniBase = arrastoMini }
+        )
+    }
+
     var body: some Scene {
         WindowGroup {
-            GeometryReader { geo in
-                ZStack(alignment: .bottom) {
-                    VStack(spacing: 0) {
-                        if mostrarTopo {
-                    HStack(spacing: 4) {
-                        Button { ir("https://m.youtube.com/") } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "play.rectangle.fill")
-                                    .foregroundStyle(.red).font(.title2)
-                                Text("YouTube").font(.headline)
-                            }.frame(minHeight: 44)
-                        }.accessibilityLabel("YouTube, início")
-                        Spacer(minLength: 0)
-                        Button { ir("https://music.youtube.com/") } label: {
-                            Label("Music", systemImage: "music.note")
-                                .font(.subheadline.bold()).frame(minHeight: 44)
-                        }
-                        if logado == false {
-                            Menu {
-                                Button("Tentar dentro do app") {
-                                    ir("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F")
-                                }
-                                // Rótulo honesto (B6): cookie do Safari não volta.
-                                Button("Usar no Safari (login não volta pro app)") {
-                                    if let u = URL(string: "https://m.youtube.com/") {
-                                        UIApplication.shared.open(u)
-                                    }
-                                }
-                                Button("Por que pode falhar?") { avisoLogin = true }
-                            } label: {
-                                Text("Entrar").font(.subheadline.bold())
-                                    .padding(.horizontal, 12).frame(minHeight: 44)
-                                    .overlay(Capsule().stroke(.secondary))
-                            }
-                        }
-                        Button { mostrandoBusca = true } label: {
-                            Image(systemName: "magnifyingglass")
-                                .frame(width: 44, height: 44)
-                        }.accessibilityLabel("Buscar")
-                        Button { ir("https://m.youtube.com/feed/notifications") } label: {
-                            Image(systemName: "bell").frame(width: 44, height: 44)
-                        }.accessibilityLabel("Notificações")
-                        Button { mostrandoDiag = true } label: {
-                            Image(systemName: "info.circle").frame(width: 44, height: 44)
-                        }.accessibilityLabel("Diagnóstico")
-                    }.foregroundStyle(.primary).tint(.primary).padding(.horizontal, 12)
-                        }
-                        if mostrarChips {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                if #available(iOS 26.0, *), !reduzirTransparencia {
-                                    GlassEffectContainer(
-                                        spacing: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SPACING_CONTAINER)))) { linhaChips }
-                                } else {
-                                    linhaChips
-                                }
-                            }.frame(minHeight: 44)
-                        }
-                        ZStack {
-                            // Abas vivas: trocar de aba só troca o foco,
-                            // estado/scroll ficam (cache, sem skeleton).
-                            ForEach(AbaApp.allCases, id: \.rawValue) { aba in
-                                if ponte.chavesCriadas.contains(aba.rawValue) {
-                                    ZStack {
-                                        TelaWeb(chave: aba.rawValue)
-                                        // Aba renascida: snapshot cobre
-                                        // até o didFinish limpar.
-                                        if ponte.renascendo.contains(aba.rawValue),
-                                           let foto = ponte.snapshots[aba.rawValue] {
-                                            Image(uiImage: foto)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(maxWidth: .infinity,
-                                                       maxHeight: .infinity)
-                                                .clipped()
-                                                .allowsHitTesting(false)
-                                        }
-                                    }
-                                    .opacity(ponte.abaAtiva == aba ? 1 : 0)
-                                    .allowsHitTesting(ponte.abaAtiva == aba)
-                                    .accessibilityHidden(ponte.abaAtiva != aba)
-                                }
-                            }
-                            if primeiraCarga {
-                                VStack(alignment: .leading, spacing: 14) {
-                                    RoundedRectangle(cornerRadius: 0).fill(.gray.opacity(0.25))
-                                        .frame(height: 220)
-                                    ForEach(0..<3, id: \.self) { _ in
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            RoundedRectangle(cornerRadius: 6)
-                                                .fill(.gray.opacity(0.25)).frame(height: 18)
-                                            RoundedRectangle(cornerRadius: 6)
-                                                .fill(.gray.opacity(0.18)).frame(width: 180, height: 14)
-                                        }.padding(.horizontal, 16)
-                                    }
-                                    Spacer()
-                                }.background(Color(.systemBackground)).allowsHitTesting(false)
-                            }
-                        }
-                        .padding(.bottom, emLogin ? 0 : 86)
-                    }
-                    .animation(.easeInOut(duration: jaci_token(Int32(TOKEN_DURACAO_TROCA_ABA))),
-                       value: ponte.abaAtiva)
-                    // Durante o arrasto, a área revelada atrás do
-                    // player não recebe toque nas abas.
-                    if ponte.arrastandoPlayer {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    playerOverlay(tamanho: geo.size)
-                    // Progresso/cancelar e busca de opções ACIMA do player.
-                    if downloads.progresso != nil || downloads.buscandoOpcoes {
-                        VStack(spacing: 4) {
-                            if let progresso = downloads.progresso {
-                                ProgressView("Baixando…", value: progresso)
-                                Button("Cancelar download") { downloads.cancelarDownload() }
-                                    .font(.caption.bold()).frame(minHeight: 44)
-                            } else {
-                                ProgressView("Buscando opções de download…")
-                                    .frame(minHeight: 44)
-                            }
-                        }.padding(.horizontal)
-                            .background(.ultraThinMaterial,
-                                        in: RoundedRectangle(cornerRadius: 16))
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, 170)
-                    }
-                    if !emLogin, ponte.estadoPlayer != .expandido {
-                        IlhaAbas(
-                            abaAtiva: ponte.abaAtiva,
-                            recolhida: $ponte.ilhaRecolhida,
-                            escuro: emShorts,
-                            tocar: tocarAba)
-                    }
-                }
+            telaComAlertasEfolhas
+        }
+    }
+
+    // Expressão do body quebrada em subviews nomeadas: uma única
+    // expressão de 221 linhas estourava o type-checker (timeout
+    // em 456) e o .onChange(of: geo.size) fora do GeometryReader
+    // usava `geo` fora de escopo (612). Cada pedaço abaixo é uma
+    // expressão separada, com tipo inferido isolado.
+
+    @ViewBuilder private var telaComAlertasEfolhas: some View {
+        telaComAlertas
+            .sheet(isPresented: $mostrandoDiag) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Diagnóstico").font(.headline)
+                    Text(diagTexto).font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Spacer()
+                }.padding().presentationDetents([.medium, .large])
             }
-            .background(emShorts ? Color.black : Color(.systemBackground))
-            .onAppear {
-                // Início nasce explícito aqui (não "sempre montada").
-                _ = ponte.webView(para: AbaApp.inicio.rawValue)
-                // OTA verifica DEPOIS do snapshot/montagem (B42).
-                if !verificouOTA {
-                    verificouOTA = true
-                    AtualizadorOTA.verificar()
-                }
+            .sheet(isPresented: ligacaoFolhaQualidade) {
+                FolhaQualidade(gerenciador: downloads, titulo: downloads.tituloAtual)
             }
-            .onReceive(relogio) { _ in tiqueRelogio() }
-            .onChange(of: ponte.estadoPlayer) { _, estado in
-                // Mini volta pro canto ao fechar/abrir o player.
-                if estado != .mini {
-                    arrastoMini = .zero
-                    arrastoMiniBase = .zero
-                }
+            .sheet(item: ligacaoArquivoPronto) { arquivo in
+                ShareLink(item: arquivo) {
+                    Label("Salvar / compartilhar", systemImage: "square.and.arrow.up")
+                        .padding().frame(minHeight: 44)
+                }.presentationDetents([.medium])
             }
-            .onChange(of: geo.size) { _, tamanho in
-                // Rotação/redimensionamento: mini reclampa na tela.
-                arrastoMini = miniClampado(arrastoMini, tamanho: tamanho)
-                arrastoMiniBase = arrastoMini
-            }
-            .onChange(of: mostrandoDiag) { _, aberto in
-                if aberto, let web = PonteWeb.compartilhada.web {
-                    coletarDiag(web)
-                }
-            }
+            .alert("Download", isPresented: ligacaoAvisoDownload) {
+                Button("OK") { downloads.aviso = nil }
+            } message: { Text(downloads.aviso ?? "") }
+    }
+
+    @ViewBuilder private var telaComAlertas: some View {
+        telaPrincipal
             .alert("Login Google", isPresented: ligacaoAvisoLogin) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -653,28 +533,212 @@ struct YouTubeDoAndersonApp: App {
                     ponte.erroCargaChave = nil
                 }
             } message: { Text(ponte.erroCarga ?? "") }
-            .sheet(isPresented: $mostrandoDiag) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Diagnóstico").font(.headline)
-                    Text(diagTexto).font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                    Spacer()
-                }.padding().presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder private var telaPrincipal: some View {
+        GeometryReader { geo in
+            conteudoPrincipal(tamanho: geo.size)
+                .onChange(of: geo.size) { _, tamanho in
+                    // Rotação/redimensionamento: mini reclampa.
+                    // Dentro do GeometryReader: `geo` em escopo.
+                    arrastoMini = miniClampado(arrastoMini, tamanho: tamanho)
+                    arrastoMiniBase = arrastoMini
+                }
+        }
+            .background(emShorts ? Color.black : Color(.systemBackground))
+            .onAppear {
+                // Início nasce explícito aqui (não "sempre montada").
+                _ = ponte.webView(para: AbaApp.inicio.rawValue)
+                // OTA verifica DEPOIS do snapshot/montagem (B42).
+                if !verificouOTA {
+                    verificouOTA = true
+                    AtualizadorOTA.verificar()
+                }
             }
-            .sheet(isPresented: ligacaoFolhaQualidade) {
-                FolhaQualidade(gerenciador: downloads, titulo: downloads.tituloAtual)
+            .onReceive(relogio) { _ in tiqueRelogio() }
+            .onChange(of: ponte.estadoPlayer) { _, estado in
+                // Mini volta pro canto ao fechar/abrir o player.
+                if estado != .mini {
+                    arrastoMini = .zero
+                    arrastoMiniBase = .zero
+                }
             }
-            .sheet(item: ligacaoArquivoPronto) { arquivo in
-                ShareLink(item: arquivo) {
-                    Label("Salvar / compartilhar", systemImage: "square.and.arrow.up")
-                        .padding().frame(minHeight: 44)
-                }.presentationDetents([.medium])
+            .onChange(of: mostrandoDiag) { _, aberto in
+                if aberto, let web = PonteWeb.compartilhada.web {
+                    coletarDiag(web)
+                }
             }
-            .alert("Download", isPresented: ligacaoAvisoDownload) {
-                Button("OK") { downloads.aviso = nil }
-            } message: { Text(downloads.aviso ?? "") }
+    }
+
+    @ViewBuilder private func conteudoPrincipal(tamanho: CGSize) -> some View {
+        ZStack(alignment: .bottom) {
+            colunaPrincipal
+            // Durante o arrasto, a área revelada atrás do
+            // player não recebe toque nas abas.
+            if ponte.arrastandoPlayer {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            playerOverlay(tamanho: tamanho)
+            cartaoProgressoDownload
+            ilhaFlutuante
         }
     }
+
+    @ViewBuilder private var colunaPrincipal: some View {
+        VStack(spacing: 0) {
+            if mostrarTopo {
+                barraTopo
+            }
+            if mostrarChips {
+                faixaChips
+            }
+            areaAbas
+        }
+        .animation(.easeInOut(duration: jaci_token(Int32(TOKEN_DURACAO_TROCA_ABA))),
+                   value: ponte.abaAtiva)
+    }
+
+    @ViewBuilder private var barraTopo: some View {
+        HStack(spacing: 4) {
+            Button { ir("https://m.youtube.com/") } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "play.rectangle.fill")
+                        .foregroundStyle(.red).font(.title2)
+                    Text("YouTube").font(.headline)
+                }.frame(minHeight: 44)
+            }.accessibilityLabel("YouTube, início")
+            Spacer(minLength: 0)
+            Button { ir("https://music.youtube.com/") } label: {
+                Label("Music", systemImage: "music.note")
+                    .font(.subheadline.bold()).frame(minHeight: 44)
+            }
+            if logado == false {
+                Menu {
+                    Button("Tentar dentro do app") {
+                        ir("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F")
+                    }
+                    // Rótulo honesto (B6): cookie do Safari não volta.
+                    Button("Usar no Safari (login não volta pro app)") {
+                        if let u = URL(string: "https://m.youtube.com/") {
+                            UIApplication.shared.open(u)
+                        }
+                    }
+                    Button("Por que pode falhar?") { avisoLogin = true }
+                } label: {
+                    Text("Entrar").font(.subheadline.bold())
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                        .overlay(Capsule().stroke(.secondary))
+                }
+            }
+            Button { mostrandoBusca = true } label: {
+                Image(systemName: "magnifyingglass")
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel("Buscar")
+            Button { ir("https://m.youtube.com/feed/notifications") } label: {
+                Image(systemName: "bell").frame(width: 44, height: 44)
+            }.accessibilityLabel("Notificações")
+            Button { mostrandoDiag = true } label: {
+                Image(systemName: "info.circle").frame(width: 44, height: 44)
+            }.accessibilityLabel("Diagnóstico")
+        }.foregroundStyle(.primary).tint(.primary).padding(.horizontal, 12)
+    }
+
+    @ViewBuilder private var faixaChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            if #available(iOS 26.0, *), !reduzirTransparencia {
+                GlassEffectContainer(
+                    spacing: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SPACING_CONTAINER)))) { linhaChips }
+            } else {
+                linhaChips
+            }
+        }.frame(minHeight: 44)
+    }
+
+    @ViewBuilder private var areaAbas: some View {
+        ZStack {
+            // Abas vivas: trocar de aba só troca o foco,
+            // estado/scroll ficam (cache, sem skeleton).
+            ForEach(AbaApp.allCases, id: \.rawValue) { aba in
+                abaViva(aba)
+            }
+            if primeiraCarga {
+                esqueletoPrimeiraCarga
+            }
+        }
+        .padding(.bottom, emLogin ? 0 : 86)
+    }
+
+    @ViewBuilder private func abaViva(_ aba: AbaApp) -> some View {
+        if ponte.chavesCriadas.contains(aba.rawValue) {
+            ZStack {
+                TelaWeb(chave: aba.rawValue)
+                // Aba renascida: snapshot cobre
+                // até o didFinish limpar.
+                if ponte.renascendo.contains(aba.rawValue),
+                   let foto = ponte.snapshots[aba.rawValue] {
+                    Image(uiImage: foto)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity)
+                        .clipped()
+                        .allowsHitTesting(false)
+                }
+            }
+            .opacity(ponte.abaAtiva == aba ? 1 : 0)
+            .allowsHitTesting(ponte.abaAtiva == aba)
+            .accessibilityHidden(ponte.abaAtiva != aba)
+        }
+    }
+
+    @ViewBuilder private var esqueletoPrimeiraCarga: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            RoundedRectangle(cornerRadius: 0).fill(.gray.opacity(0.25))
+                .frame(height: 220)
+            ForEach(0..<3, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(.gray.opacity(0.25)).frame(height: 18)
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(.gray.opacity(0.18)).frame(width: 180, height: 14)
+                }.padding(.horizontal, 16)
+            }
+            Spacer()
+        }.background(Color(.systemBackground)).allowsHitTesting(false)
+    }
+
+    // Progresso/cancelar e busca de opções ACIMA do player.
+    @ViewBuilder private var cartaoProgressoDownload: some View {
+        if downloads.progresso != nil || downloads.buscandoOpcoes {
+            VStack(spacing: 4) {
+                if let progresso = downloads.progresso {
+                    ProgressView("Baixando…", value: progresso)
+                    Button("Cancelar download") { downloads.cancelarDownload() }
+                        .font(.caption.bold()).frame(minHeight: 44)
+                } else {
+                    ProgressView("Buscando opções de download…")
+                        .frame(minHeight: 44)
+                }
+            }.padding(.horizontal)
+                .background(.ultraThinMaterial,
+                            in: RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 24)
+                .padding(.bottom, 170)
+        }
+    }
+
+    @ViewBuilder private var ilhaFlutuante: some View {
+        if !emLogin, ponte.estadoPlayer != .expandido {
+            IlhaAbas(
+                abaAtiva: ponte.abaAtiva,
+                recolhida: $ponte.ilhaRecolhida,
+                escuro: emShorts,
+                tocar: tocarAba)
+        }
+    }
+
 
     /// Tick leve (B4): URL só atribui se mudou; login/diag a cada
     /// ~2,4 s, não a cada 0,8 s com getAllCookies eterno.
@@ -821,32 +885,46 @@ struct VidroCapsula: ViewModifier {
     private var reduzirTransparencia
 
     @ViewBuilder func body(content: Content) -> some View {
-        let raioFinal = raio.map { CGFloat($0) }
+        let raioFinal: CGFloat = raio.map { CGFloat($0) }
             ?? CGFloat(jaci_token(Int32(TOKEN_VIDRO_RAIO_CAPSULA)))
         // Forma conhecida (RoundedRectangle contínuo do sistema;
         // squircle smoothing 60% do liquid não tem knob aqui e
         // fica só declarado): glassEffect interativo do iOS 26.
-        let forma = RoundedRectangle(cornerRadius: raioFinal, style: .continuous)
+        let forma: RoundedRectangle = RoundedRectangle(
+            cornerRadius: raioFinal, style: .continuous)
         if #available(iOS 26.0, *), !reduzirTransparencia {
-            if claro {
-                content.glassEffect(
-                    .clear.tint(.black.opacity(
-                        jaci_token(Int32(TOKEN_LIQUID_CLEAR_DIMMING)))).interactive(),
-                    in: forma)
-            } else if escuro {
-                // Vidro tingido escuro, não sólido preto (B56).
-                content.glassEffect(
-                    .regular.tint(.black.opacity(
-                        jaci_token(Int32(TOKEN_VIDRO_TINT_ESCURO)))).interactive(),
-                    in: forma)
-            } else {
-                content.glassEffect(
-                    .regular.tint(.white.opacity(
-                        jaci_token(Int32(TOKEN_VIDRO_TRANSPARENCIA))
-                            * jaci_token(Int32(TOKEN_VIDRO_TINT_CLARO_FATOR)))).interactive(),
-                    in: forma)
-            }
-        } else if claro, !reduzirTransparencia {
+            vidroSistema(content: content, forma: forma)
+        } else {
+            vidroFallback(content: content, forma: forma)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    @ViewBuilder private func vidroSistema(
+        content: Content, forma: RoundedRectangle) -> some View {
+        if claro {
+            content.glassEffect(
+                .clear.tint(.black.opacity(
+                    jaci_token(Int32(TOKEN_LIQUID_CLEAR_DIMMING)))).interactive(),
+                in: forma)
+        } else if escuro {
+            // Vidro tingido escuro, não sólido preto (B56).
+            content.glassEffect(
+                .regular.tint(.black.opacity(
+                    jaci_token(Int32(TOKEN_VIDRO_TINT_ESCURO)))).interactive(),
+                in: forma)
+        } else {
+            content.glassEffect(
+                .regular.tint(.white.opacity(
+                    jaci_token(Int32(TOKEN_VIDRO_TRANSPARENCIA))
+                        * jaci_token(Int32(TOKEN_VIDRO_TINT_CLARO_FATOR)))).interactive(),
+                in: forma)
+        }
+    }
+
+    @ViewBuilder private func vidroFallback(
+        content: Content, forma: RoundedRectangle) -> some View {
+        if claro, !reduzirTransparencia {
             // Sem glassEffect não há preset clear de verdade:
             // dimming do token + borda, conteúdo atrás visível.
             // Com Reduzir Transparência cai no fundo sólido abaixo.
@@ -901,58 +979,9 @@ struct IlhaAbas: View {
     var body: some View {
         Group {
             if recolhida {
-                Button {
-                    withAnimation(springLiquidIlha(recolhida: false)) {
-                        recolhida = false
-                    }
-                } label: {
-                    ZStack {
-                        // Círculo da aba desliza (matchedGeometry) da
-                        // ilha expandida pra recolhida; no escuro é
-                        // branco com sombra, ícone preto por cima.
-                        Circle()
-                            .fill(escuro ? Color.white : Color.primary.opacity(0.08))
-                            .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
-                            .shadow(radius: escuro ? CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_ESCURO)))
-                                : CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_CLARO))),
-                            y: CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_Y))))
-                        Image(systemName: icone(abaAtiva))
-                            .font(.system(size: CGFloat(jaci_token(Int32(TOKEN_ILHA_ICONE)))))
-                            .foregroundStyle(escuro ? Color.black : Color.primary)
-                    }
-                    .frame(width: CGFloat(jaci_token(Int32(TOKEN_ILHA_CIRCULO_LADO))),
-                           height: CGFloat(jaci_token(Int32(TOKEN_ILHA_CIRCULO_LADO))))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Expandir barra de abas")
-                .padding(CGFloat(jaci_token(Int32(TOKEN_ILHA_PADDING))))
-                .vidroCapsula(escuro: escuro,
-                              raio: jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA)))
-                .shadow(radius: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_RAIO))),
-                        y: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_Y))))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, CGFloat(jaci_token(Int32(TOKEN_ILHA_MARGEM_HORIZONTAL))))
+                circuloRecolhido
             } else {
-                HStack {
-                    aba(.inicio, "Início", "house.fill")
-                    aba(.shorts, "Shorts", "bolt.fill")
-                    aba(.music, "Music", "music.note")
-                    aba(.voce, "Você", "person.crop.circle")
-                }
-                .padding(CGFloat(jaci_token(Int32(TOKEN_ILHA_PADDING))))
-                .frame(minHeight: max(CGFloat(jaci_token(Int32(TOKEN_TOQUE_ALTURA_MINIMA))),
-                                      CGFloat(jaci_token(Int32(TOKEN_VIDRO_ALTURA_ILHA)))))
-                .vidroCapsula(escuro: escuro,
-                              raio: jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA)))
-                .overlay(
-                    RoundedRectangle(
-                        cornerRadius: CGFloat(jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA))),
-                        style: .continuous)
-                        .stroke(.white.opacity(jaci_token(Int32(TOKEN_VIDRO_BORDA_OPACIDADE))))
-                )
-                .shadow(radius: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_RAIO))),
-                        y: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_Y))))
-                .padding(.horizontal, CGFloat(jaci_token(Int32(TOKEN_ILHA_MARGEM_HORIZONTAL))))
+                barraExpandida
             }
         }
         .foregroundStyle(escuro ? .white : .primary)
@@ -964,8 +993,65 @@ struct IlhaAbas: View {
         .animation(springIlha(), value: abaAtiva)
     }
 
+    @ViewBuilder private var circuloRecolhido: some View {
+        Button {
+            withAnimation(springLiquidIlha(recolhida: false)) {
+                recolhida = false
+            }
+        } label: {
+            ZStack {
+                // Círculo da aba desliza (matchedGeometry) da
+                // ilha expandida pra recolhida; no escuro é
+                // branco com sombra, ícone preto por cima.
+                Circle()
+                    .fill(escuro ? Color.white : Color.primary.opacity(0.08))
+                    .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
+                    .shadow(radius: escuro ? CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_ESCURO)))
+                        : CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_CLARO))),
+                    y: CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_Y))))
+                Image(systemName: icone(abaAtiva))
+                    .font(.system(size: CGFloat(jaci_token(Int32(TOKEN_ILHA_ICONE)))))
+                    .foregroundStyle(escuro ? Color.black : Color.primary)
+            }
+            .frame(width: CGFloat(jaci_token(Int32(TOKEN_ILHA_CIRCULO_LADO))),
+                   height: CGFloat(jaci_token(Int32(TOKEN_ILHA_CIRCULO_LADO))))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Expandir barra de abas")
+        .padding(CGFloat(jaci_token(Int32(TOKEN_ILHA_PADDING))))
+        .vidroCapsula(escuro: escuro,
+                      raio: jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA)))
+        .shadow(radius: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_RAIO))),
+                y: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_Y))))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, CGFloat(jaci_token(Int32(TOKEN_ILHA_MARGEM_HORIZONTAL))))
+    }
+
+    @ViewBuilder private var barraExpandida: some View {
+        HStack {
+            aba(.inicio, "Início", "house.fill")
+            aba(.shorts, "Shorts", "bolt.fill")
+            aba(.music, "Music", "music.note")
+            aba(.voce, "Você", "person.crop.circle")
+        }
+        .padding(CGFloat(jaci_token(Int32(TOKEN_ILHA_PADDING))))
+        .frame(minHeight: max(CGFloat(jaci_token(Int32(TOKEN_TOQUE_ALTURA_MINIMA))),
+                              CGFloat(jaci_token(Int32(TOKEN_VIDRO_ALTURA_ILHA)))))
+        .vidroCapsula(escuro: escuro,
+                      raio: jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA)))
+        .overlay(
+            RoundedRectangle(
+                cornerRadius: CGFloat(jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA))),
+                style: .continuous)
+                .stroke(.white.opacity(jaci_token(Int32(TOKEN_VIDRO_BORDA_OPACIDADE))))
+        )
+        .shadow(radius: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_RAIO))),
+                y: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_Y))))
+        .padding(.horizontal, CGFloat(jaci_token(Int32(TOKEN_ILHA_MARGEM_HORIZONTAL))))
+    }
+
     @ViewBuilder func aba(_ aba: AbaApp, _ t: String, _ i: String) -> some View {
-        let selecionada = abaAtiva == aba
+        let selecionada: Bool = abaAtiva == aba
         Button { tocar(aba) } label: {
             ZStack {
                 if selecionada {

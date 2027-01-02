@@ -760,26 +760,7 @@ struct FolhaQualidade: View {
                         .accessibilityLabel("Erro: \(erro)")
                 }
                 ForEach(gerenciador.opcoes) { opcao in
-                Button {
-                    gerenciador.baixar(opcao, titulo: titulo)
-                } label: {
-                    HStack {
-                        Image(systemName: opcao.soAudio ? "music.note" : "film")
-                        VStack(alignment: .leading) {
-                            Text(opcao.rotulo)
-                            if let idioma = opcao.idiomaTrilha, !idioma.isEmpty {
-                                Text(opcao.nomeTrilha?.isEmpty == false
-                                    ? "\(opcao.nomeTrilha ?? "") · \(idioma)"
-                                    : idioma)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Text(opcao.tamanhoTexto).foregroundStyle(.secondary)
-                    }.frame(minHeight: 44)
-                }
-                .accessibilityLabel(
-                    "Baixar \(opcao.rotulo)\(opcao.tamanhoTexto.isEmpty ? "" : ", \(opcao.tamanhoTexto)")")
+                    linhaOpcao(opcao)
                 }
             }
             .navigationTitle(titulo)
@@ -795,5 +776,28 @@ struct FolhaQualidade: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder private func linhaOpcao(_ opcao: OpcaoDownload) -> some View {
+        Button {
+            gerenciador.baixar(opcao, titulo: titulo)
+        } label: {
+            HStack {
+                Image(systemName: opcao.soAudio ? "music.note" : "film")
+                VStack(alignment: .leading) {
+                    Text(opcao.rotulo)
+                    if let idioma = opcao.idiomaTrilha, !idioma.isEmpty {
+                        Text(opcao.nomeTrilha?.isEmpty == false
+                            ? "\(opcao.nomeTrilha ?? "") · \(idioma)"
+                            : idioma)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Text(opcao.tamanhoTexto).foregroundStyle(.secondary)
+            }.frame(minHeight: 44)
+        }
+        .accessibilityLabel(
+            "Baixar \(opcao.rotulo)\(opcao.tamanhoTexto.isEmpty ? "" : ", \(opcao.tamanhoTexto)")")
     }
 }
