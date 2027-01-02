@@ -12,23 +12,37 @@ concurrency:
   group: build-ipa
   cancel-in-progress: true
 
+# Pins (02/01/2027): Xcode, XcodeGen e Rust fixos, iguais ao Codemagic.
+env:
+  RUST_TOOLCHAIN: "1.101.0"
+  XCODEGEN_VERSION: "2.49.1"
+  DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+
 jobs:
   build:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
+      - name: Xcode pinado
+        run: xcodebuild -version
+
       - name: Rust para iOS
         run: |
-          rustup target add aarch64-apple-ios
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-apple-ios
+          export RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN"
+          rustc --version
           cargo test -p nucleo && cargo build --release -p nucleo --target aarch64-apple-ios
           mkdir -p build/rust
           cp target/aarch64-apple-ios/release/libnucleo.a build/rust/
 
       - name: Gerar projeto Xcode
         run: |
-          brew install xcodegen
-          xcodegen generate
+          curl -fsSL -o /tmp/xcodegen.zip "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          mkdir -p /tmp/xcodegen
+          unzip -oq /tmp/xcodegen.zip -d /tmp/xcodegen
+          /tmp/xcodegen/xcodegen/bin/xcodegen --version
+          /tmp/xcodegen/xcodegen/bin/xcodegen generate
 
       - name: Compilar app (sem assinatura)
         run: |

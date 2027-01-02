@@ -20,15 +20,6 @@ struct TelaYouTube: UIViewRepresentable {
         // Áudio em segundo plano: configura a categoria, sem ativar
         // agora — o WebKit ativa no primeiro play (B25).
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
-        ) { aviso in
-            // Fim de interrupção (ligação etc.): reafirma a categoria.
-            if let tipo = aviso.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-               tipo == AVAudioSession.InterruptionType.ended.rawValue {
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-            }
-        }
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
@@ -42,7 +33,7 @@ struct TelaYouTube: UIViewRepresentable {
 
         // Snapshot único do OTA antes de montar (B42); a verificação
         // de atualização só roda depois (onAppear da casca).
-        let pacote = AtualizadorOTA.snapshot()
+        let pacote = AtualizadorOTA.pacoteParaAbertura()
 
         var tamanho = 0
         if let bytes = jaci_script_layout(&tamanho), tamanho > 0,
@@ -73,11 +64,12 @@ struct TelaYouTube: UIViewRepresentable {
 
         // Regras content blocker geradas pelo núcleo Rust (adblock-rust).
         // Filtros do OTA alimentam regras E motor (B41).
-        if let filtrosOTA = pacote.filtros {
-            jaci_definir_filtros(filtrosOTA)
+        var filtrosAceitos: String? = nil
+        if let filtrosOTA = pacote.filtros, jaci_definir_filtros(filtrosOTA) == 1 {
+            filtrosAceitos = filtrosOTA
         }
         var tamanhoRegras = 0
-        let ponteiroRegras = pacote.filtros.map { jaci_regras_webkit_de($0, &tamanhoRegras) }
+        let ponteiroRegras = filtrosAceitos.map { jaci_regras_webkit_de($0, &tamanhoRegras) }
             ?? jaci_regras_webkit(&tamanhoRegras)
         func carregarInicial() {
             if web.url == nil, let u = URL(string: String(cString: jaci_url_inicial())) {
@@ -119,6 +111,27 @@ struct TelaYouTube: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {}
 
     final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private var observadorAudio: NSObjectProtocol?
+
+        override init() {
+            super.init()
+            observadorAudio = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+            ) { aviso in
+                // Fim de interrupção (ligação etc.): reafirma a categoria.
+                if let tipo = aviso.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                   tipo == AVAudioSession.InterruptionType.ended.rawValue {
+                    try? AVAudioSession.sharedInstance()
+                        .setCategory(.playback, mode: .moviePlayback)
+                }
+            }
+        }
+
+        deinit {
+            if let observadorAudio {
+                NotificationCenter.default.removeObserver(observadorAudio)
+            }
+        }
         /// Hosts que ficam dentro do app (mesma regra nas duas portas).
         static func dentroDoApp(_ url: URL) -> Bool {
             guard let host = url.host else { return false }
@@ -187,6 +200,9 @@ struct TelaYouTube: UIViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             // Crash do processo web: recarrega uma vez; se repetir,
             // avisa em vez de loopar.
+            // Crash com OTA sem saúde confirmada conta pro
+            // circuit-breaker (rollback na próxima abertura).
+            AtualizadorOTA.registrarFalha("processo web terminou")
             if PonteWeb.compartilhada.recarregouAposCrash {
                 PonteWeb.compartilhada.erroCarga = "A página travou duas vezes. Toque em tentar de novo."
             } else {
@@ -198,6 +214,20 @@ struct TelaYouTube: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             PonteWeb.compartilhada.recarregouAposCrash = false
             PonteWeb.compartilhada.erroCarga = nil
+            // Saúde do OTA: script do player tem que ter rodado
+            // (__jaciPlayer/__jaciDiag). Ausente = falha do script;
+            // presente confirma e zera o circuit-breaker.
+            let host = webView.url?.host ?? ""
+            guard host == "youtube.com" || host.hasSuffix(".youtube.com") else { return }
+            webView.evaluateJavaScript(
+                "(()=>{try{return !!(window.__jaciPlayer||window.__jaciDiag)}catch(e){return false}})()"
+            ) { valor, _ in
+                if (valor as? Bool) == true {
+                    AtualizadorOTA.confirmarSaudavel()
+                } else {
+                    AtualizadorOTA.registrarFalha("script não respondeu após carregar")
+                }
+            }
         }
     }
 }

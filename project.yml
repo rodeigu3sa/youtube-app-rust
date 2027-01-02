@@ -13,7 +13,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: br.anderson.youtube
         PRODUCT_NAME: YouTube
-        SWIFT_VERSION: "5.9"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_OBJC_BRIDGING_HEADER: app/YouTubeDoAnderson/Nucleo.h
         LIBRARY_SEARCH_PATHS: "$(SRCROOT)/build/rust"
@@ -24,7 +27,11 @@ targets:
       path: app/YouTubeDoAnderson/Info.plist
       properties:
         CFBundleDisplayName: YouTube
-        UILaunchStoryboardName: ""
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -34,3 +41,4 @@ targets:
         UIStatusBarStyle: UIStatusBarStyleDarkContent
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false

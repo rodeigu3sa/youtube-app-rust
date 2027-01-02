@@ -12,7 +12,7 @@
 
 use serde_json::Value;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OpcaoDownload {
     pub itag: i64,
     pub rotulo: String,
@@ -20,11 +20,16 @@ pub struct OpcaoDownload {
     pub mime: String,
     pub altura: i64,
     pub largura: i64,
-    pub fps: i64,
+    /// fps pode vir fracionário (29.97/59.94): float, nunca truncado a 0.
+    pub fps: f64,
     pub bitrate: i64,
     pub so_audio: bool,
     pub tamanho_bytes: i64,
     pub url_audio: String,
+    /// `audioTrack.audioIsDefault`: a trilha original/padrão ganha da
+    /// dublagem mesmo com bitrate menor (mux não troca o idioma).
+    pub audio_padrao: bool,
+    pub nome_trilha: String,
 }
 
 impl OpcaoDownload {
@@ -48,10 +53,39 @@ fn texto(v: &Value, chave: &str) -> String {
         .to_string()
 }
 
+/// Número que pode vir inteiro, float (`128000.0`, `29.97`) ou texto
+/// (`"128000"`, `"29.97"`). NaN/infinito viram 0.
+fn numero_f64(v: &Value, chave: &str) -> f64 {
+    let bruto = v.get(chave).and_then(|x| {
+        x.as_f64()
+            .or_else(|| x.as_str().and_then(|t| t.trim().parse::<f64>().ok()))
+    });
+    match bruto {
+        Some(n) if n.is_finite() => n,
+        _ => 0.0,
+    }
+}
+
 fn numero(v: &Value, chave: &str) -> i64 {
-    v.get(chave)
-        .and_then(|x| x.as_i64().or_else(|| x.as_str()?.parse().ok()))
-        .unwrap_or(0)
+    numero_f64(v, chave).round().clamp(0.0, i64::MAX as f64) as i64
+}
+
+/// Só URL https com host de verdade e sem credencial embutida:
+/// `http://` e `https://user@host` não entram na folha de download.
+fn url_https_valida(url: &str) -> bool {
+    let Some(resto) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if url.chars().any(|c| c.is_control() || c == ' ') {
+        return false;
+    }
+    let autoridade = resto.split(['/', '?', '#']).next().unwrap_or("");
+    !autoridade.is_empty()
+        && !autoridade.contains('@')
+        && autoridade
+            .split(':')
+            .next()
+            .is_some_and(|host| host.contains('.') && !host.starts_with('.'))
 }
 
 /// Codec declarado no mimeType (`codecs="avc1.640028, mp4a.40.2"`).
@@ -86,40 +120,77 @@ fn video_compativel(mime: &str, itag: i64, adaptativo: bool) -> bool {
 }
 
 /// Áudio AAC em mp4 (opus/webm não vira `.m4a`).
-fn audio_compativel(mime: &str) -> bool {
-    mime.starts_with("audio/mp4") && (codec(mime).contains("mp4a") || codec(mime).is_empty())
+fn audio_compativel(mime: &str, adaptativo: bool) -> bool {
+    // Adaptativo exige AAC declarado; progressivo clássico pode omitir.
+    mime.starts_with("audio/mp4")
+        && (codec(mime).contains("mp4a") || (!adaptativo && codec(mime).is_empty()))
 }
 
 fn opcao_de(formato: &Value, adaptativo: bool) -> Option<OpcaoDownload> {
     let url = texto(formato, "url");
-    if url.is_empty() {
-        return None; // cipher/sem URL direta: indisponível, declarado
+    if !url_https_valida(&url) {
+        return None; // cipher/sem URL direta ou não-https: indisponível
     }
     let mime = texto(formato, "mimeType");
     let itag = numero(formato, "itag");
     let so_audio = mime.starts_with("audio/");
     if so_audio {
-        if !audio_compativel(&mime) {
+        if !audio_compativel(&mime, adaptativo) {
             return None;
         }
     } else if !video_compativel(&mime, itag, adaptativo) {
         return None;
     }
-    let altura = numero(formato, "height");
-    let fps = numero(formato, "fps");
-    let bitrate = numero(formato, "averageBitrate").max(numero(formato, "bitrate"));
-    let qualidade = texto(formato, "qualityLabel");
+    let altura = numero(formato, "height").min(16_384);
+    let largura = numero(formato, "width").min(16_384);
+    let fps_bruto = numero_f64(formato, "fps");
+    let fps = if (0.0..=240.0).contains(&fps_bruto) {
+        fps_bruto
+    } else {
+        0.0
+    };
+    // averageBitrate é o bitrate real; `bitrate` é pico — média manda.
+    let media = numero(formato, "averageBitrate");
+    let bitrate = if media > 0 {
+        media
+    } else {
+        numero(formato, "bitrate")
+    };
+    let trilha = formato.get("audioTrack");
+    let audio_padrao = trilha
+        .and_then(|t| t.get("audioIsDefault"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let nome_trilha: String = trilha
+        .map(|t| texto(t, "displayName"))
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect();
+    let nome_trilha = nome_trilha.trim().to_string();
+    let qualidade: String = texto(formato, "qualityLabel")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(24)
+        .collect();
+    let qualidade = qualidade.trim().to_string();
     let rotulo = if so_audio {
-        let kbps = bitrate / 1000;
-        if kbps > 0 {
+        let kbps = (bitrate as f64 / 1000.0).round() as i64;
+        let base = if kbps > 0 {
             format!("Áudio AAC {kbps} kbps")
         } else {
             "Áudio AAC".to_string()
+        };
+        if nome_trilha.is_empty() {
+            base
+        } else {
+            format!("{base} · {nome_trilha}")
         }
     } else if !qualidade.is_empty() {
         qualidade
-    } else if altura > 0 && fps > 30 {
-        format!("{altura}p{fps}")
+    } else if altura > 0 && fps > 30.0 {
+        format!("{altura}p{}", fps.round() as i64)
     } else if altura > 0 {
         format!("{altura}p")
     } else {
@@ -131,12 +202,14 @@ fn opcao_de(formato: &Value, adaptativo: bool) -> Option<OpcaoDownload> {
         url,
         mime,
         altura,
-        largura: numero(formato, "width"),
+        largura,
         fps,
         bitrate,
         so_audio,
         tamanho_bytes: numero(formato, "contentLength"),
         url_audio: String::new(),
+        audio_padrao,
+        nome_trilha,
     })
 }
 
@@ -160,11 +233,18 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
         // Melhor áudio por bitrate (tamanho desempata; sem os dois,
         // o primeiro — nunca o último por acidente do max_by_key).
         // Fold first-wins: max_by_key devolveria o ÚLTIMO entre iguais.
+        // Trilha padrão (original) antes de bitrate: dublagem com
+        // bitrate maior não pode virar o áudio do mux em silêncio.
         let melhor_audio = adaptativos
             .iter()
             .filter(|o| o.so_audio)
             .fold(None::<&OpcaoDownload>, |melhor, o| match melhor {
-                Some(m) if (m.bitrate, m.tamanho_bytes) >= (o.bitrate, o.tamanho_bytes) => Some(m),
+                Some(m)
+                    if (m.audio_padrao, m.bitrate, m.tamanho_bytes)
+                        >= (o.audio_padrao, o.bitrate, o.tamanho_bytes) =>
+                {
+                    Some(m)
+                }
                 _ => Some(o),
             })
             .cloned();
@@ -181,7 +261,7 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
         {
             if let Some(audio) = &melhor_audio {
                 video.url_audio = audio.url.clone();
-                video.tamanho_bytes += audio.tamanho_bytes;
+                video.tamanho_bytes = video.tamanho_bytes.saturating_add(audio.tamanho_bytes);
                 video.rotulo = format!("{} (vídeo+áudio)", video.rotulo);
                 opcoes.push(video);
             }
@@ -191,20 +271,33 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
     opcoes.sort_by(|a, b| {
         a.so_audio
             .cmp(&b.so_audio)
+            .then(b.audio_padrao.cmp(&a.audio_padrao))
             .then(b.altura.cmp(&a.altura))
-            .then(b.fps.cmp(&a.fps))
+            .then(b.largura.cmp(&a.largura))
+            .then(
+                b.fps
+                    .partial_cmp(&a.fps)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
             .then(b.progressivo().cmp(&a.progressivo()))
             .then(b.bitrate.cmp(&a.bitrate))
             .then(b.tamanho_bytes.cmp(&a.tamanho_bytes))
     });
-    // Dedup por (altura, fps) no vídeo e por bitrate no áudio:
-    // uma linha por qualidade, progressivo primeiro (B12).
-    let mut vistas: Vec<(bool, i64, i64)> = Vec::new();
+    // Dedup por (altura, largura, fps) no vídeo e por
+    // (bitrate, trilha padrão) no áudio: uma linha por qualidade,
+    // progressivo primeiro (B12), vertical não some atrás do horizontal.
+    let mut vistas: Vec<(bool, i64, i64, i64, bool)> = Vec::new();
     opcoes.retain(|o| {
         let chave = if o.so_audio {
-            (true, o.bitrate, 0)
+            (true, o.bitrate, 0, 0, o.audio_padrao)
         } else {
-            (false, o.altura, o.fps)
+            (
+                false,
+                o.altura,
+                o.largura,
+                (o.fps * 100.0).round() as i64,
+                false,
+            )
         };
         if vistas.contains(&chave) {
             false
@@ -247,9 +340,10 @@ pub fn opcoes_json(resposta_json: &str) -> String {
         .map(|o| {
             serde_json::json!({
                 "itag": o.itag, "rotulo": o.rotulo, "url": o.url,
-                "mime": o.mime, "altura": o.altura, "fps": o.fps,
+                "mime": o.mime, "altura": o.altura, "largura": o.largura, "fps": o.fps,
                 "bitrate": o.bitrate, "extensao": o.extensao(),
-                "soAudio": o.so_audio, "tamanhoBytes": o.tamanho_bytes, "urlAudio": o.url_audio
+                "soAudio": o.so_audio, "tamanhoBytes": o.tamanho_bytes, "urlAudio": o.url_audio,
+                "audioPadrao": o.audio_padrao, "nomeTrilha": o.nome_trilha
             })
         })
         .collect();
@@ -279,7 +373,7 @@ pub fn motivo_sem_opcoes(resposta_json: &str) -> &'static str {
         .filter_map(|k| streaming.get(k).and_then(Value::as_array))
         .flat_map(|l| l.iter())
         .collect();
-    let tem_url = formatos.iter().any(|f| !texto(f, "url").is_empty());
+    let tem_url = formatos.iter().any(|f| url_https_valida(&texto(f, "url")));
     if tem_url {
         return "só formatos incompatíveis com o iPhone (AV1/VP9/opus)";
     }
@@ -301,16 +395,16 @@ mod testes {
     use super::*;
 
     const RESPOSTA: &str = r#"{"streamingData":{"formats":[
-      {"itag":18,"url":"https://v/18","mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"","height":360,"fps":30,"qualityLabel":"360p","contentLength":"1000"},
-      {"itag":22,"url":"https://v/22","mimeType":"video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"","height":720,"fps":30,"qualityLabel":"720p","contentLength":"2000"}],
+      {"itag":18,"url":"https://v.example.com/18","mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"","height":360,"fps":30,"qualityLabel":"360p","contentLength":"1000"},
+      {"itag":22,"url":"https://v.example.com/22","mimeType":"video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"","height":720,"fps":30,"qualityLabel":"720p","contentLength":"2000"}],
      "adaptiveFormats":[
-      {"itag":140,"url":"https://v/140","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":128000},
-      {"itag":139,"url":"https://v/139","mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","averageBitrate":48000},
-      {"itag":251,"url":"https://v/251","mimeType":"audio/webm; codecs=\"opus\"","averageBitrate":160000},
-      {"itag":136,"url":"https://v/136","mimeType":"video/mp4; codecs=\"avc1.4d401f\"","height":720,"fps":30,"qualityLabel":"720p","contentLength":"3000"},
-      {"itag":137,"url":"https://v/137","mimeType":"video/mp4; codecs=\"avc1.640028\"","height":1080,"fps":30,"qualityLabel":"1080p","contentLength":"5000"},
-      {"itag":399,"url":"https://v/399","mimeType":"video/mp4; codecs=\"av01.0.12M.08\"","height":1080,"fps":30,"qualityLabel":"1080p","contentLength":"4000"},
-      {"itag":248,"url":"https://v/248","mimeType":"video/webm; codecs=\"vp9\"","height":1080,"fps":30,"qualityLabel":"1080p"},
+      {"itag":140,"url":"https://v.example.com/140","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":128000},
+      {"itag":139,"url":"https://v.example.com/139","mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","averageBitrate":48000},
+      {"itag":251,"url":"https://v.example.com/251","mimeType":"audio/webm; codecs=\"opus\"","averageBitrate":160000},
+      {"itag":136,"url":"https://v.example.com/136","mimeType":"video/mp4; codecs=\"avc1.4d401f\"","height":720,"fps":30,"qualityLabel":"720p","contentLength":"3000"},
+      {"itag":137,"url":"https://v.example.com/137","mimeType":"video/mp4; codecs=\"avc1.640028\"","height":1080,"fps":30,"qualityLabel":"1080p","contentLength":"5000"},
+      {"itag":399,"url":"https://v.example.com/399","mimeType":"video/mp4; codecs=\"av01.0.12M.08\"","height":1080,"fps":30,"qualityLabel":"1080p","contentLength":"4000"},
+      {"itag":248,"url":"https://v.example.com/248","mimeType":"video/webm; codecs=\"vp9\"","height":1080,"fps":30,"qualityLabel":"1080p"},
       {"itag":1400,"mimeType":"video/mp4; codecs=\"avc1.640028\"","height":1080,"signatureCipher":"s=abc"}]}}"#;
 
     #[test]
@@ -321,7 +415,7 @@ mod testes {
             opcoes.iter().map(|o| o.itag).collect::<Vec<_>>(),
             vec![137, 22, 18, 140, 139]
         );
-        assert_eq!(opcoes[0].url_audio, "https://v/140"); // melhor AAC, não opus
+        assert_eq!(opcoes[0].url_audio, "https://v.example.com/140"); // melhor AAC, não opus
         assert!(opcoes.iter().all(|o| o.itag != 399 && o.itag != 251));
         assert_eq!(opcoes.last().unwrap().extensao(), "m4a");
     }
@@ -329,11 +423,11 @@ mod testes {
     #[test]
     fn melhor_audio_por_bitrate_sem_tamanho() {
         let r = r#"{"streamingData":{"adaptiveFormats":[
-          {"itag":140,"url":"https://v/140","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":128000},
-          {"itag":139,"url":"https://v/139","mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","averageBitrate":48000},
-          {"itag":137,"url":"https://v/137","mimeType":"video/mp4; codecs=\"avc1.640028\"","height":1080}]}}"#;
+          {"itag":140,"url":"https://v.example.com/140","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":128000},
+          {"itag":139,"url":"https://v.example.com/139","mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","averageBitrate":48000},
+          {"itag":137,"url":"https://v.example.com/137","mimeType":"video/mp4; codecs=\"avc1.640028\"","height":1080}]}}"#;
         let opcoes = opcoes_da_resposta(r);
-        assert_eq!(opcoes[0].url_audio, "https://v/140");
+        assert_eq!(opcoes[0].url_audio, "https://v.example.com/140");
     }
 
     #[test]
@@ -345,7 +439,7 @@ mod testes {
         // SABR presente MAS com URL direta incompatível: não é SABR.
         assert_eq!(
             motivo_sem_opcoes(
-                r#"{"streamingData":{"serverAbrStreamingUrl":"https://x","adaptiveFormats":[{"itag":399,"url":"https://v/399","mimeType":"video/mp4; codecs=\"av01.0.12M.08\"","height":1080}]}}"#
+                r#"{"streamingData":{"serverAbrStreamingUrl":"https://x","adaptiveFormats":[{"itag":399,"url":"https://v.example.com/399","mimeType":"video/mp4; codecs=\"av01.0.12M.08\"","height":1080}]}}"#
             ),
             "só formatos incompatíveis com o iPhone (AV1/VP9/opus)"
         );
@@ -360,5 +454,30 @@ mod testes {
         assert_eq!(nome_arquivo("", true), "video.m4a");
         assert_eq!(nome_arquivo("...oculto", false), "oculto.mp4");
         assert!(nome_arquivo(&"x".repeat(300), false).chars().count() <= 84);
+    }
+
+    #[test]
+    fn float_https_largura_e_trilha_padrao() {
+        let r = r#"{"streamingData":{"adaptiveFormats":[
+          {"itag":2510,"url":"http://v.example.com/dub","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":192000.0,"audioTrack":{"displayName":"Inglês (dublado)","audioIsDefault":false}},
+          {"itag":140,"url":"https://v.example.com/orig","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":"128000.5","audioTrack":{"displayName":"Português (original)","audioIsDefault":true}},
+          {"itag":137,"url":"https://v.example.com/137","mimeType":"video/mp4; codecs=\"avc1.640028\"","height":1080,"width":1920,"fps":59.94,"bitrate":9000000,"averageBitrate":4500000.0},
+          {"itag":999,"url":"https://user@v.example.com/x","mimeType":"video/mp4; codecs=\"avc1.640028\"","height":720,"width":1280,"fps":30}
+        ]}}"#;
+        let opcoes = opcoes_da_resposta(r);
+        // http e URL com credencial fora; vídeo usa a trilha padrão.
+        assert_eq!(
+            opcoes.iter().map(|o| o.itag).collect::<Vec<_>>(),
+            vec![137, 140]
+        );
+        assert_eq!(opcoes[0].url_audio, "https://v.example.com/orig");
+        assert_eq!(opcoes[0].largura, 1920);
+        assert!((opcoes[0].fps - 59.94).abs() < 0.001);
+        assert_eq!(opcoes[0].bitrate, 4_500_000); // média, não pico
+        assert!(opcoes[1].audio_padrao);
+        assert!(opcoes[1].rotulo.contains("Português (original)"));
+        let json = opcoes_json(r);
+        assert!(json.contains("\"largura\":1920"), "{json}");
+        assert!(json.contains("\"audioPadrao\":true"), "{json}");
     }
 }

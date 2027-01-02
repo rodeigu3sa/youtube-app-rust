@@ -57,6 +57,17 @@ fn segmento(caminho: &str, base: &str) -> bool {
     caminho == base || caminho.starts_with(&format!("{base}/"))
 }
 
+/// Canal exige nome depois do prefixo: `/@`, `/channel/` pelados e
+/// `/channelfoo` não são canal (segmento exato — P0 rota).
+fn canal_com_nome(caminho: &str) -> bool {
+    let resto = caminho
+        .strip_prefix("/@")
+        .or_else(|| caminho.strip_prefix("/channel/"))
+        .or_else(|| caminho.strip_prefix("/c/"))
+        .or_else(|| caminho.strip_prefix("/user/"));
+    resto.is_some_and(|r| !r.is_empty() && !r.starts_with('/'))
+}
+
 pub fn rota_de_caminho(caminho: &str) -> Rota {
     if caminho == "/" || caminho.is_empty() {
         Rota::Inicio
@@ -66,7 +77,7 @@ pub fn rota_de_caminho(caminho: &str) -> Rota {
         Rota::Assistir
     } else if segmento(caminho, "/results") {
         Rota::Busca
-    } else if caminho == "/feed/you"
+    } else if segmento(caminho, "/feed/you")
         || segmento(caminho, "/feed/library")
         || segmento(caminho, "/feed/history")
     {
@@ -77,11 +88,7 @@ pub fn rota_de_caminho(caminho: &str) -> Rota {
         Rota::Notificacoes
     } else if segmento(caminho, "/podcasts") {
         Rota::Podcasts
-    } else if caminho.starts_with("/@")
-        || caminho.starts_with("/channel/")
-        || caminho.starts_with("/c/")
-        || caminho.starts_with("/user/")
-    {
+    } else if canal_com_nome(caminho) {
         Rota::Canal
     } else {
         Rota::Outra
@@ -306,14 +313,17 @@ pub unsafe extern "C" fn jaci_motivo_sem_opcoes(
 }
 
 /// Filtros OTA alimentam também o motor adblock (B41).
+/// Devolve 1 se o motor trocou (parse real validou a lista), 0 se
+/// manteve o anterior — a casca só usa as regras WebKit da lista nova
+/// quando isto é 1. (Assinatura i32; header/Swift o pai ajusta.)
 ///
 /// # Safety
 /// SAFETY: `filtros` string C válida ou nulo.
 #[no_mangle]
-pub unsafe extern "C" fn jaci_definir_filtros(filtros: *const c_char) {
+pub unsafe extern "C" fn jaci_definir_filtros(filtros: *const c_char) -> i32 {
     // SAFETY: contrato acima.
     let texto = unsafe { texto_c(filtros) };
-    let _ = std::panic::catch_unwind(move || bloqueio::definir_filtros(&texto));
+    std::panic::catch_unwind(move || i32::from(bloqueio::definir_filtros(&texto))).unwrap_or(0)
 }
 
 /// 1 se o manifesto OTA baixado tem assinatura válida.
@@ -394,15 +404,8 @@ pub extern "C" fn jaci_user_agent() -> *const c_char {
 /// 3 opacidade borda, 4 raio sombra, 5 sombra Y.
 #[no_mangle]
 pub extern "C" fn jaci_vidro(codigo: i32) -> f64 {
-    match codigo {
-        0 => vidro::RAIO_ILHA,
-        1 => vidro::ALTURA_ILHA,
-        2 => vidro::TRANSPARENCIA,
-        3 => vidro::BORDA_OPACIDADE,
-        4 => vidro::SOMBRA_RAIO,
-        5 => vidro::SOMBRA_Y,
-        _ => 0.0,
-    }
+    // Saneado no núcleo: nunca NaN/infinito pra casca (P0 vidro).
+    vidro::token(codigo).unwrap_or(0.0)
 }
 
 #[cfg(test)]
@@ -429,6 +432,14 @@ mod testes {
         assert_eq!(rota_de_url("music.youtube.com", "/watch"), Rota::Music);
         assert_eq!(rota_de_url("m.youtube.com", "/watch"), Rota::Assistir);
         assert_eq!(rota_de_url("exemplo.com", "/watch"), Rota::Outra);
+        assert_eq!(rota_de_caminho("/feed/you/"), Rota::Voce);
+        assert_eq!(rota_de_caminho("/feed/youfoo"), Rota::Outra);
+        assert_eq!(rota_de_caminho("/feed/subscriptionsfoo"), Rota::Outra);
+        assert_eq!(rota_de_caminho("/podcastsfoo"), Rota::Outra);
+        assert_eq!(rota_de_caminho("/channel/"), Rota::Outra);
+        assert_eq!(rota_de_caminho("/channel/UC123"), Rota::Canal);
+        assert_eq!(rota_de_caminho("/@"), Rota::Outra);
+        assert!(jaci_vidro(0).is_finite() && jaci_vidro(99) == 0.0);
         // Constantes C e &str são a mesma fonte (B61).
         assert_eq!(
             &URL_INICIAL_C[..URL_INICIAL_C.len() - 1],

@@ -39,7 +39,7 @@ uint8_t *jaci_nome_arquivo(const char *titulo, int32_t so_audio, size_t *tamanho
 /// Motivo honesto de não haver download. Liberar com jaci_liberar_texto.
 uint8_t *jaci_motivo_sem_opcoes(const char *resposta, size_t *tamanho);
 /// Filtros OTA alimentam também o motor adblock-rust.
-void jaci_definir_filtros(const char *filtros);
+int32_t jaci_definir_filtros(const char *filtros);
 
 /// 1 se o manifesto OTA baixado tem assinatura Ed25519 válida.
 int32_t jaci_ota_valido(const char *manifesto, const char *assinatura_hex);

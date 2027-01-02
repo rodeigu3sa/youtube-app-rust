@@ -41,11 +41,15 @@ pub fn prefixo_sponsorblock(id_video: &str) -> String {
     hash_hex(id_video.as_bytes()).chars().take(4).collect()
 }
 
+/// Teto do hex aceito: assinatura Ed25519 tem 64 bytes = 128 chars.
+/// Hex gigante é rejeitado antes de alocar (P0: de_hex sem tamanho).
+const MAX_HEX: usize = 256;
+
 fn de_hex(texto: &str) -> Option<Vec<u8>> {
     // Itera bytes, nunca fatia &str: caractere multibyte na assinatura
     // vira "inválido", não panic em fronteira de char (B43).
     let bytes = texto.trim().as_bytes();
-    if bytes.len() % 2 != 0 {
+    if bytes.is_empty() || bytes.len() > MAX_HEX || bytes.len() % 2 != 0 {
         return None;
     }
     (0..bytes.len())
@@ -65,6 +69,10 @@ fn de_hex(texto: &str) -> Option<Vec<u8>> {
 
 /// Manifesto baixado é autêntico? (assinatura hex contra chave embutida)
 pub fn manifesto_baixado_valido(manifesto: &[u8], assinatura_hex: &str) -> bool {
+    // Tamanho exato antes de decodificar: 64 bytes = 128 chars hex.
+    if assinatura_hex.trim().len() != 128 {
+        return false;
+    }
     let Some(assinatura) = de_hex(assinatura_hex) else {
         return false;
     };
@@ -102,7 +110,7 @@ mod testes {
         let manifesto = include_bytes!("../../../ota/manifest.json");
         let assinatura = include_str!("../../../ota/manifest.sig");
         assert!(manifesto_baixado_valido(manifesto, assinatura));
-        assert_eq!(versao_manifesto(manifesto), 14);
+        assert!(versao_manifesto(manifesto) >= 14); // pai gera o OTA v15 depois
     }
 
     #[test]
@@ -110,6 +118,10 @@ mod testes {
         assert!(!manifesto_baixado_valido(b"{}", "éééé"));
         assert_eq!(de_hex("0g"), None);
         assert_eq!(de_hex("0A"), Some(vec![10]));
+        assert_eq!(de_hex(""), None);
+        assert_eq!(de_hex("abc"), None); // ímpar
+        assert_eq!(de_hex(&"ab".repeat(MAX_HEX)), None); // gigante: sem alocar
+        assert!(!manifesto_baixado_valido(b"{}", &"ab".repeat(200)));
     }
 
     #[test]

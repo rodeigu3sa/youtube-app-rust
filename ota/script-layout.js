@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube App iOS — Safari Web App (Anderson)
 // @namespace    jaci.local
-// @version      3.2.0
+// @version      3.3.0
 // @description  Replica o layout do app iOS do YouTube (medido das capturas de 01/01/2027) no m.youtube.com. IMPORTANTE: extensão do Safari NÃO roda em web app da Tela de Início — crie o ícone com "Abrir como App Web" DESLIGADO para abrir no Safari, onde Userscripts/Vinegar/wBlock funcionam. Mantém Shorts. Esconde banner "abrir no app", upsell Premium e anúncios cosméticos.
 // @match        *://m.youtube.com/*
 // @match        *://www.youtube.com/*
@@ -52,16 +52,26 @@
   };
 
   /* ================= Rota atual ================= */
+  // Segmento exato, igual ao núcleo Rust (P0: /feed/youfoo,
+  // /podcastsfoo, /channel/ pelado não casam).
+  const segmento = (p, base) => p === base || p.startsWith(base + '/');
+  const canalComNome = (p) => {
+    const resto = p.startsWith('/@') ? p.slice(2)
+      : p.startsWith('/channel/') ? p.slice(9)
+      : p.startsWith('/c/') ? p.slice(3)
+      : p.startsWith('/user/') ? p.slice(6) : null;
+    return !!resto && !resto.startsWith('/');
+  };
   const rotaDeCaminho = (p) => {
     if (p === '/' || p === '') return 'inicio';
-    if (p === '/shorts' || p.startsWith('/shorts/')) return 'shorts';
-    if (p === '/watch' || p.startsWith('/watch/')) return 'assistir';
-    if (p === '/results' || p.startsWith('/results/')) return 'busca';
-    if (p === '/feed/you' || p.startsWith('/feed/library') || p.startsWith('/feed/history')) return 'voce';
-    if (p.startsWith('/feed/subscriptions')) return 'inscricoes';
-    if (p.startsWith('/feed/notifications')) return 'notificacoes';
-    if (p.startsWith('/podcasts')) return 'podcasts';
-    if (p.startsWith('/@') || p.startsWith('/channel/') || p.startsWith('/c/') || p.startsWith('/user/')) return 'canal';
+    if (segmento(p, '/shorts')) return 'shorts';
+    if (segmento(p, '/watch')) return 'assistir';
+    if (segmento(p, '/results')) return 'busca';
+    if (segmento(p, '/feed/you') || segmento(p, '/feed/library') || segmento(p, '/feed/history')) return 'voce';
+    if (segmento(p, '/feed/subscriptions')) return 'inscricoes';
+    if (segmento(p, '/feed/notifications')) return 'notificacoes';
+    if (segmento(p, '/podcasts')) return 'podcasts';
+    if (canalComNome(p)) return 'canal';
     return 'outra';
   };
   const rotaAtual = () => rotaDeCaminho(location.pathname);
@@ -134,7 +144,12 @@
   #jaci-feeds a.jaci-ativo{ background:var(--jaci-selecionado); padding:0 14px; margin:0 -12px; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.05); }
   html:not([data-jaci-rota="inicio"]):not([data-jaci-rota="inscricoes"]):not([data-jaci-rota="podcasts"]) #jaci-feeds{ display:none!important; }
   ${window.__jaciApp ? '' : `html[data-jaci-rota="inicio"] ytm-app, html[data-jaci-rota="inscricoes"] ytm-app, html[data-jaci-rota="podcasts"] ytm-app{
-    padding-top:calc(var(--jaci-topo) + 52px)!important; }`} ${window.__jaciApp ? '#jaci-feeds{display:none!important}' : ''}
+    padding-top:calc(var(--jaci-topo) + var(--jaci-cabecalho) + var(--jaci-feeds))!important; }
+  html[data-jaci-rota="busca"] ytm-app, html[data-jaci-rota="voce"] ytm-app, html[data-jaci-rota="canal"] ytm-app, html[data-jaci-rota="outra"] ytm-app, html[data-jaci-rota="notificacoes"] ytm-app{
+    padding-top:calc(var(--jaci-topo) + var(--jaci-cabecalho))!important; }
+  /* conteúdo não some atrás da barra flutuante de vidro */
+  html:not([data-jaci-rota="assistir"]):not([data-jaci-rota="shorts"]) ytm-app{
+    padding-bottom:calc(96px + var(--jaci-base))!important; }`} ${window.__jaciApp ? '#jaci-feeds{display:none!important}' : ''}
   /* chips nativos de tópico somem onde a linha de feeds assume; no assistir, viram pill do app */
   html[data-jaci-rota="inicio"] ytm-feed-filter-chip-bar-renderer,
   html[data-jaci-rota="inscricoes"] ytm-feed-filter-chip-bar-renderer{ display:none!important; }
@@ -280,14 +295,52 @@
     return n;
   };
 
-  const avatarSalvo = () => { try { return localStorage.getItem('jaci-yt-avatar') || ''; } catch { return ''; } };
-  const salvarAvatar = (src) => { try { if (src) localStorage.setItem('jaci-yt-avatar', src); } catch {} };
+  // Avatar: só URL https de host de avatar do Google, e nunca via
+  // innerHTML com src interpolado (P0 escape: localStorage envenenado
+  // quebrava o atributo). Logout limpa o salvo (P0: avatar de conta
+  // antiga não fica depois de sair).
+  const avatarValido = (src) => {
+    try {
+      const u = new URL(src);
+      return u.protocol === 'https:' &&
+        (/(^|\.)yt3\.ggpht\.com$/.test(u.hostname) ||
+         /(^|\.)googleusercontent\.com$/.test(u.hostname) ||
+         u.hostname === 'yt3.ggpht.com');
+    } catch { return false; }
+  };
+  const avatarSalvo = () => {
+    try {
+      const src = localStorage.getItem('jaci-yt-avatar') || '';
+      if (src && !avatarValido(src)) { localStorage.removeItem('jaci-yt-avatar'); return ''; }
+      return src;
+    } catch { return ''; }
+  };
+  const salvarAvatar = (src) => { try { if (avatarValido(src)) localStorage.setItem('jaci-yt-avatar', src); } catch {} };
+  const limparAvatar = () => {
+    try { localStorage.removeItem('jaci-yt-avatar'); } catch {}
+    const atual = document.getElementById('jaci-avatar');
+    if (atual && atual.tagName === 'IMG') {
+      const span = el('span', 'jaci-avatar', icone.pessoa);
+      atual.replaceWith(span);
+    }
+    const ent = document.querySelector('.jaci-entrar');
+    if (ent) ent.style.display = '';
+  };
+  const logadoConhecido = () => {
+    try {
+      const v = window.ytcfg && (ytcfg.get ? ytcfg.get('LOGGED_IN')
+        : (ytcfg.data_ && ytcfg.data_.LOGGED_IN));
+      return typeof v === 'boolean' ? v : null;
+    } catch { return null; }
+  };
 
+  let chromeMontado = false;
   function montarChrome() {
-    if (!document.body || document.getElementById('jaci-barra')) return;
+    if (!document.body || chromeMontado || document.getElementById('jaci-barra')) return;
+    chromeMontado = true;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci OTA v13 ✓');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v15 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);
@@ -327,14 +380,20 @@
     }
 
     if (OPCOES.barraFlutuante) {
-      const src = avatarSalvo();
       const barra = el('nav', 'jaci-barra', `
         <a class="jaci-aba" data-jaci-aba="inicio" href="${ROTAS.inicio}" aria-label="Início">${icone.casa}<span class="jaci-rotulo">Início</span></a>
         <a class="jaci-aba" data-jaci-aba="shorts" href="${ROTAS.shorts}" aria-label="Shorts">${icone.shorts}<span class="jaci-rotulo">Shorts</span></a>
         <button class="jaci-aba" id="jaci-criar" type="button" aria-label="Criar">${icone.mais}<span class="jaci-rotulo">Criar</span></button>
-        <a class="jaci-aba" data-jaci-aba="voce" href="${ROTAS.voce}" aria-label="Você">${
-          src ? `<img class="jaci-avatar" id="jaci-avatar" src="${src}" alt="">` : `<span id="jaci-avatar">${icone.pessoa}</span>`}<span class="jaci-rotulo">Você</span></a>`);
+        <a class="jaci-aba" data-jaci-aba="voce" href="${ROTAS.voce}" aria-label="Você"><span id="jaci-avatar">${icone.pessoa}</span><span class="jaci-rotulo">Você</span></a>`);
       document.body.appendChild(barra);
+      const srcSalvo = avatarSalvo();
+      if (srcSalvo && logadoConhecido() !== false) {
+        const img = el('img', 'jaci-avatar');
+        img.className = 'jaci-avatar'; img.alt = '';
+        img.addEventListener('error', limparAvatar, { once: true });
+        img.src = srcSalvo; // propriedade, nunca interpolado em HTML
+        barra.querySelector('#jaci-avatar').replaceWith(img);
+      }
 
       const fundo = el('div', 'jaci-folha-fundo');
       const folha = el('div', 'jaci-folha', `
@@ -361,6 +420,7 @@
      que os links dele disparam, com transição e barra de progresso por cima.
      Se o roteador não responder, cai pra navegação normal (nunca fica morto). */
   let trocando = false; // scroll: dono único é o script-player (B28)
+  let navegacaoToken = 0; // P0: timer de toque velho não sequestra o novo
 
   function mostrarProgresso() {
     let barra = document.getElementById('jaci-progresso');
@@ -368,7 +428,8 @@
     barra.className = '';
     requestAnimationFrame(() => barra.classList.add('jaci-correndo'));
   }
-  function concluirTroca() {
+  function concluirTroca(token) {
+    if (token !== undefined && token !== navegacaoToken) return;
     document.documentElement.classList.remove('jaci-trocando', 'jaci-voltando');
     const barra = document.getElementById('jaci-progresso');
     if (barra) { barra.classList.remove('jaci-correndo'); barra.classList.add('jaci-pronto'); }
@@ -381,6 +442,7 @@
     if (destino.pathname === location.pathname && destino.search === location.search) {
       window.scrollTo({ top: 0, behavior: 'smooth' }); return;
     }
+    const meuToken = ++navegacaoToken;
     trocando = true;
     mostrarProgresso();
     document.documentElement.classList.add('jaci-trocando');
@@ -405,11 +467,14 @@
       app.dispatchEvent(new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint } }));
       tentou = true;
     }
-    // 3) se o roteador não andou, navegação normal — toque nunca morre
+    // 3) se o roteador não andou, navegação normal — toque nunca
+    // morre, mas só o toque VIGENTE pode cair pro fallback: toque
+    // rápido A->B não pode ser sequestrado pelo timer do A.
     setTimeout(() => {
-      if (location.pathname + location.search !== caminho) location.href = href;
+      if (meuToken === navegacaoToken &&
+          location.pathname + location.search !== caminho) location.href = href;
     }, 1100);
-    setTimeout(() => { if (trocando) concluirTroca(); }, 2600);
+    setTimeout(() => { if (trocando) concluirTroca(meuToken); }, 2600);
   }
 
   // aba/feed acendem na hora do toque, antes da página chegar (igual ao app)
@@ -421,8 +486,13 @@
       a.classList.toggle('jaci-ativo', a.dataset.jaciFeed === rota));
   }
 
+  const prefetchados = new Set();
+  let linksChrome = null;
   function ligarChrome() {
-    document.querySelectorAll('#jaci-barra a, #jaci-feeds a, #jaci-cabecalho a, #jaci-folha a').forEach((a) => {
+    if (linksChrome && linksChrome.length &&
+        linksChrome.every((a) => a.isConnected && a.dataset.jaciLigado)) return;
+    linksChrome = [...document.querySelectorAll('#jaci-barra a, #jaci-feeds a, #jaci-cabecalho a, #jaci-folha a')];
+    linksChrome.forEach((a) => {
       if (a.dataset.jaciLigado) return;
       a.dataset.jaciLigado = '1';
       a.addEventListener('click', (e) => {
@@ -434,19 +504,29 @@
       // pré-carrega ao encostar o dedo, pra troca parecer instantânea
       a.addEventListener('pointerdown', () => {
         const href = a.getAttribute('href');
-        if (!href || href.startsWith('http')) return;
+        if (!href || href.startsWith('http') || prefetchados.has(href)) return;
+        prefetchados.add(href); // um prefetch por destino, sem pilha
         const pre = document.createElement('link');
         pre.rel = 'prefetch'; pre.href = href;
         document.head.appendChild(pre);
-        setTimeout(() => pre.remove(), 4000);
+        setTimeout(() => { pre.remove(); prefetchados.delete(href); }, 4000);
       }, { passive: true });
     });
   }
 
   /* ================= Sincroniza com a conta/página ================= */
-  function sincronizar() {
+  let ultimaRotaSync = null;
+  let ultimoSyncCompleto = 0;
+  function sincronizar(forcar) {
     const rota = rotaAtual();
     document.documentElement.dataset.jaciRota = rota;
+    const agora = Date.now();
+    // Otimização: mutação do feed não revarre conta/badge/diálogo a
+    // cada 120 ms; completo só em troca de rota, forçado ou a cada 4 s.
+    const completo = forcar || rota !== ultimaRotaSync || agora - ultimoSyncCompleto > 4000;
+    ultimaRotaSync = rota;
+    if (!completo) return;
+    ultimoSyncCompleto = agora;
 
     document.querySelectorAll('[data-jaci-aba]').forEach((a) => {
       a.classList.toggle('jaci-ativo', a.dataset.jaciAba === rota ||
@@ -456,24 +536,33 @@
       a.classList.toggle('jaci-ativo', a.dataset.jaciFeed === rota);
     });
 
+    // Logout conhecido: avatar salvo some e Entrar volta (P0).
+    const logado = logadoConhecido();
+    if (logado === false) limparAvatar();
+
     // avatar real da conta, colhido do topo nativo (escondido) ou da página "Você"
-    const imgConta = document.querySelector(
+    const imgConta = logado === false ? null : document.querySelector(
       'ytm-pivot-bar-renderer img, ytm-mobile-topbar-renderer img, .topbar-menu-button-avatar-button img, ytm-account-header img, .account-header img, ytm-profile-icon img');
     const src = imgConta && (imgConta.currentSrc || imgConta.src);
-    if (src && /yt3|googleusercontent/.test(src)) {
+    if (src && avatarValido(src)) {
       salvarAvatar(src);
       const atual = document.getElementById('jaci-avatar');
       if (atual && atual.tagName !== 'IMG') {
-        const img = el('img', 'jaci-avatar'); img.className = 'jaci-avatar'; img.alt = ''; img.src = src;
+        const img = el('img', 'jaci-avatar'); img.className = 'jaci-avatar'; img.alt = '';
+        img.addEventListener('error', limparAvatar, { once: true });
+        img.src = src;
         atual.replaceWith(img);
       } else if (atual && atual.src !== src) atual.src = src;
     }
+    const ent = document.querySelector('.jaci-entrar');
+    if (ent) ent.style.display = (logado === true || (logado === null && avatarSalvo())) ? 'none' : '';
 
-    // badge de notificações real, quando a web expõe a contagem
+    // badge de notificações real, quando a web expõe a contagem;
+    // sem contagem, badge velho some em vez de mentir.
     const contagem = document.querySelector('.notification-count, ytm-notification-topbar-button-renderer .badge, [aria-label*="notifica"] .badge');
     const texto = contagem && contagem.textContent.trim();
     const badge = document.getElementById('jaci-badge-sino');
-    if (badge && texto) { badge.textContent = texto; badge.hidden = false; }
+    if (badge) { badge.textContent = texto || ''; badge.hidden = !texto; }
 
     // diálogos de upsell que o CSS não alcança (dependem do texto)
     if (OPCOES.esconderUpsellPremium || OPCOES.esconderBannerApp) {
@@ -494,16 +583,35 @@
   };
 
   let agendado = 0;
-  const agendar = () => {
+  const agendar = (forcar) => {
     if (agendado || document.hidden) return;
-    agendado = setTimeout(() => { agendado = 0; aplicarCss(); montarChrome(); ligarChrome(); sincronizar(); const av=document.querySelector('#jaci-avatar img,img#jaci-avatar,.topbar-menu-button-avatar-button img'); const ent=document.querySelector('.jaci-entrar'); if(ent) ent.style.display=(av||avatarSalvo())?'none':''; }, 120);
+    agendado = setTimeout(() => {
+      agendado = 0; aplicarCss(); montarChrome(); ligarChrome(); sincronizar(forcar);
+    }, 120);
   };
+  // Voltou pra página: sincroniza o que o hidden pausou.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) agendar(true); });
 
-  // banner "Abrir no app" do Safari nasce da meta apple-itunes-app:
-  // remove assim que ela entra no documento, antes do Safari ler
+  // Banner "Abrir no app" do Safari nasce da meta apple-itunes-app.
+  // Observer leve (P0): só o <head>, só nós adicionados, e desliga
+  // depois do load + 10 s — não varre o documento a cada mutação.
   const matarBanner = () => document.querySelectorAll('meta[name="apple-itunes-app"]').forEach((m) => m.remove());
   matarBanner();
-  new MutationObserver(matarBanner).observe(document.documentElement, { childList: true, subtree: true });
+  const obsBanner = new MutationObserver((mutacoes) => {
+    for (const m of mutacoes) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 1 && n.tagName === 'META' && n.name === 'apple-itunes-app') n.remove();
+      }
+    }
+  });
+  const vigiarHead = () => {
+    if (document.head) obsBanner.observe(document.head, { childList: true });
+  };
+  vigiarHead();
+  document.addEventListener('DOMContentLoaded', () => {
+    vigiarHead(); matarBanner();
+    setTimeout(() => obsBanner.disconnect(), 10000);
+  }, { once: true });
 
   aplicarCss();
   document.documentElement.dataset.jaciRota = rotaAtual();
@@ -511,17 +619,20 @@
   else agendar();
 
   // navegação interna do YouTube (SPA) sem recarregar a página
-  document.addEventListener('yt-navigate-finish', () => { concluirTroca(); agendar(); });
+  document.addEventListener('yt-navigate-finish', () => { concluirTroca(); agendar(true); });
   window.addEventListener('popstate', () => {
     document.documentElement.classList.add('jaci-voltando');
-    setTimeout(concluirTroca, 350);
-    agendar();
+    const tokenVolta = ++navegacaoToken;
+    setTimeout(() => concluirTroca(tokenVolta), 350);
+    agendar(true);
   });
   const empurrar = history.pushState, substituir = history.replaceState;
   history.pushState = function (...args) { const r = empurrar.apply(this, args); agendar(); return r; };
   history.replaceState = function (...args) { const r = substituir.apply(this, args); agendar(); return r; };
 
+  // Observer só nos filhos diretos do ytm-app (troca de tela SPA);
+  // subtree inteiro era varredura a cada mutação do feed.
   const alvoObs = document.querySelector('ytm-app') || document.body || document.documentElement;
-  new MutationObserver(agendar).observe(alvoObs, { childList: true, subtree: false });
-  if (!window.__jaciApp) setInterval(agendar, 4000); // no app, sem chrome JS pra vigiar (B53)
+  new MutationObserver(() => agendar()).observe(alvoObs, { childList: true, subtree: false });
+  if (!window.__jaciApp) setInterval(() => agendar(true), 4000); // no app, sem chrome JS pra vigiar (B53)
 })();
