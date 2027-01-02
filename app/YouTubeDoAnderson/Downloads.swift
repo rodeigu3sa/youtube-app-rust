@@ -57,7 +57,7 @@ final class GerenciadorDownloads: ObservableObject {
     @Published var arquivoPronto: URL?
     @Published var aviso: String?
     private var ultimoMotivo = ""
-    private var buscandoOpcoes = false
+    @Published private(set) var buscandoOpcoes = false
     private var geracaoProgresso = 0
     /// Geração das opções + vídeo dono delas: resposta/atraso de
     /// outro vídeo (transição SPA) é descartado, não baixado.
@@ -182,7 +182,6 @@ final class GerenciadorDownloads: ObservableObject {
     func pedirOpcoes(da web: WKWebView) {
         guard !ocupado, !buscandoOpcoes else { aviso = "Já tem um download em andamento."; return }
         buscandoOpcoes = true
-        arquivoPronto = nil
         geracaoOpcoes += 1
         let geracao = geracaoOpcoes
         let videoIdInicio = Self.idVideo(de: web.url)
@@ -195,7 +194,7 @@ final class GerenciadorDownloads: ObservableObject {
         const idResp=(r.videoDetails&&r.videoDetails.videoId)||'';
         const chave=(window.ytcfg&&(ytcfg.get?ytcfg.get('INNERTUBE_API_KEY'):(ytcfg.data_&&ytcfg.data_.INNERTUBE_API_KEY)))||'';
         return JSON.stringify({chave:chave,idUrl:idUrl,titulo:document.title.replace(/ - YouTube$/,''),
-          confere:!idResp||!idUrl||idResp===idUrl,resposta:r});})()
+          confere:!!idResp&&!!idUrl&&idResp===idUrl,resposta:r});})()
         """
         web.evaluateJavaScript(js) { [weak self, weak web] resultado, _ in
             guard let self else { return }
@@ -213,9 +212,15 @@ final class GerenciadorDownloads: ObservableObject {
             if let titulo = pacote["titulo"] as? String, !titulo.isEmpty {
                 self.tituloAtual = titulo
             }
-            self.videoIdOpcoes = (pacote["idUrl"] as? String).flatMap {
-                $0.isEmpty ? videoIdInicio : $0
-            } ?? videoIdInicio
+            // Exige os dois ids presentes e iguais: sem id da URL
+            // ou divergente, não baixa no escuro.
+            let idUrl = pacote["idUrl"] as? String
+            guard let videoIdInicio, idUrl == videoIdInicio else {
+                self.buscandoOpcoes = false
+                self.aviso = "Não consegui confirmar o vídeo atual. Abra o vídeo e tente de novo."
+                return
+            }
+            self.videoIdOpcoes = videoIdInicio
             let confere = (pacote["confere"] as? Bool) ?? false
             let resposta = confere ? (pacote["resposta"] as? [String: Any] ?? [:]) : [:]
             let respostaTexto = (try? JSONSerialization.data(withJSONObject: resposta))
@@ -501,7 +506,6 @@ final class GerenciadorDownloads: ObservableObject {
         }
         geracaoProgresso += 1; let geracao = geracaoProgresso
         progresso = 0
-        arquivoPronto = nil
         canceladoPeloUsuario = false
         tarefaAtual = Task {
             do {
@@ -553,6 +557,7 @@ final class GerenciadorDownloads: ObservableObject {
             _ = try? await tarefaAudio.value
             throw error
         }
+        if Task.isCancelled || canceladoPeloUsuario { throw CancellationError() }
         let tamanhoVideo = (try? fv.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         let tamanhoAudio = (try? fa.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         try garantirEspaco(para: Int64(tamanhoVideo + tamanhoAudio))
@@ -596,6 +601,7 @@ final class GerenciadorDownloads: ObservableObject {
         }
         exp.outputURL = temporario
         exp.outputFileType = .mp4
+        if Task.isCancelled || canceladoPeloUsuario { throw CancellationError() }
         exportacaoAtual = exp
         // AVAssetExportSession.progress é Float: acompanha por
         // polling curto, com teto de 10 min (timeout do mux).
@@ -603,7 +609,9 @@ final class GerenciadorDownloads: ObservableObject {
         let estado = EstadoExport()
         let vigia = Task { @MainActor in
             let limite = Date().addingTimeInterval(600)
-            while exp.status == .exporting || exp.status == .waiting {
+            // .unknown (antes de começar) continua vigiando.
+            while exp.status == .exporting || exp.status == .waiting
+                || exp.status == .unknown {
                 if Date() > limite {
                     estado.estourouTempo = true
                     exp.cancelExport()
@@ -622,6 +630,7 @@ final class GerenciadorDownloads: ObservableObject {
             throw NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: [
                 NSLocalizedDescriptionKey: "mux passou de 10 minutos"])
         }
+        if Task.isCancelled || canceladoPeloUsuario { throw CancellationError() }
         guard exp.status == .completed else {
             // Erro real do export, não genérico.
             if let erroExport = exp.error { throw erroExport }
@@ -635,7 +644,8 @@ final class GerenciadorDownloads: ObservableObject {
     }
 
     func baixar(_ opcao: OpcaoDownload, titulo: String) {
-        mostrandoFolha = false
+        // Valida TUDO antes de fechar a folha: erro mantém a folha
+        // aberta pra tentar outra qualidade.
         guard !ocupado else { aviso = "Já tem um download em andamento."; return }
         // Opções são de um vídeo: se a página já é outro, não baixa
         // o vídeo errado com o título certo.
@@ -644,7 +654,16 @@ final class GerenciadorDownloads: ObservableObject {
             aviso = "O vídeo mudou desde que as opções abriram. Toque em Download de novo."
             return
         }
+        guard Self.urlConfiavel(opcao.url) != nil else {
+            aviso = "URL de download não confiável."
+            return
+        }
         if let ua = opcao.urlAudio, !ua.isEmpty {
+            guard Self.urlConfiavel(ua) != nil else {
+                aviso = "URL de download não confiável."
+                return
+            }
+            mostrandoFolha = false
             baixarEMuxar(opcao, audio: ua, titulo: titulo)
             return
         }
@@ -652,9 +671,9 @@ final class GerenciadorDownloads: ObservableObject {
             aviso = "URL de download não confiável."
             return
         }
+        mostrandoFolha = false
         geracaoProgresso += 1; let geracao = geracaoProgresso
         progresso = 0
-        arquivoPronto = nil
         canceladoPeloUsuario = false
         tarefaAtual = Task {
             do {
@@ -679,6 +698,7 @@ final class GerenciadorDownloads: ObservableObject {
                 }
             }
         }
+        if Task.isCancelled || canceladoPeloUsuario { throw CancellationError() }
         return try moverParaDestinoLivre(
             temporario, nomeBase: nomeBase(titulo: titulo, soAudio: opcao.soAudio),
             extensao: opcao.extensaoFinal)
@@ -705,8 +725,14 @@ struct FolhaQualidade: View {
                 .accessibilityLabel(
                     "Baixar \(opcao.rotulo)\(opcao.tamanhoTexto.isEmpty ? "" : ", \(opcao.tamanhoTexto)")")
             }
-            .navigationTitle("Baixar")
+            .navigationTitle(titulo)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar") { gerenciador.mostrandoFolha = false }
+                        .frame(minHeight: 44)
+                }
+            }
         }
         .presentationDetents([.medium, .large])
     }

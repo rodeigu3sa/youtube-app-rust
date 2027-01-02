@@ -110,7 +110,26 @@ mod testes {
         let manifesto = include_bytes!("../../../ota/manifest.json");
         let assinatura = include_str!("../../../ota/manifest.sig");
         assert!(manifesto_baixado_valido(manifesto, assinatura));
-        assert!(versao_manifesto(manifesto) >= 14); // pai gera o OTA v15 depois
+        assert!(versao_manifesto(manifesto) >= 17);
+        // Coerência do pacote: hash de cada arquivo do manifesto é
+        // o hash do arquivo em ota/ (manifesto velho não passa).
+        let json: serde_json::Value = serde_json::from_slice(manifesto).unwrap();
+        let arquivos = json["arquivos"].as_array().unwrap();
+        assert_eq!(arquivos.len(), 3);
+        for arquivo in arquivos {
+            let nome = arquivo["nome"].as_str().unwrap();
+            let dados: &[u8] = match nome {
+                "script-layout.js" => include_bytes!("../../../ota/script-layout.js"),
+                "script-player.js" => include_bytes!("../../../ota/script-player.js"),
+                "filtros.txt" => include_bytes!("../../../ota/filtros.txt"),
+                outro => panic!("arquivo fora do pacote: {outro}"),
+            };
+            assert_eq!(
+                arquivo["sha256"].as_str().unwrap(),
+                hash_hex(dados),
+                "{nome}"
+            );
+        }
     }
 
     #[test]

@@ -101,7 +101,7 @@ pub fn rota_de_url(host: &str, caminho: &str) -> Rota {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if host == "music.youtube.com" {
         Rota::Music
-    } else if host == "youtube.com" || host.ends_with(".youtube.com") || host.is_empty() {
+    } else if host == "youtube.com" || host.ends_with(".youtube.com") {
         rota_de_caminho(caminho)
     } else {
         Rota::Outra
@@ -191,9 +191,14 @@ unsafe fn texto_c(ponteiro: *const c_char) -> String {
         return String::new();
     }
     // SAFETY: contrato acima; leitura só, cópia imediata.
-    unsafe { CStr::from_ptr(ponteiro) }
-        .to_string_lossy()
-        .into_owned()
+    let bytes = unsafe { CStr::from_ptr(ponteiro) }.to_bytes();
+    // Teto de entrada da fronteira: resposta/filtro/manifesto acima
+    // de 16 MiB é recusado (vazio), nunca copiado sem limite.
+    const MAX_TEXTO_C: usize = 16 * 1024 * 1024;
+    if bytes.len() > MAX_TEXTO_C {
+        return String::new();
+    }
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// Entrega String pra casca (copia e libera com `jaci_liberar_texto`).
@@ -500,6 +505,7 @@ mod testes {
         assert_eq!(rota_de_url("music.youtube.com", "/watch"), Rota::Music);
         assert_eq!(rota_de_url("m.youtube.com", "/watch"), Rota::Assistir);
         assert_eq!(rota_de_url("exemplo.com", "/watch"), Rota::Outra);
+        assert_eq!(rota_de_url("", "/watch"), Rota::Outra); // host vazio não é YouTube
         assert_eq!(rota_de_caminho("/feed/you/"), Rota::Voce);
         assert_eq!(rota_de_caminho("/feed/youfoo"), Rota::Outra);
         assert_eq!(rota_de_caminho("/feed/subscriptionsfoo"), Rota::Outra);
@@ -557,5 +563,9 @@ mod testes {
     fn script_embutido_eh_o_layout() {
         assert!(SCRIPT_LAYOUT.contains("YouTube App iOS"));
         assert!(SCRIPT_LAYOUT.len() > 10_000);
+        // Coerência de versão: selo/diag dos scripts embutidos são
+        // a mesma versão do OTA v17 (versaoEmbutida na casca).
+        assert!(SCRIPT_LAYOUT.contains("Jaci OTA v17"));
+        assert!(bloqueio::SCRIPT_PLAYER.contains("script: 17"));
     }
 }

@@ -18,7 +18,7 @@
 
   // Diagnóstico sanitizado (sem token/cookie): a casca lê e mostra.
   var diag = window.__jaciDiag = {
-    script: 15, login: null, spaNavegacoes: 0, anunciosPulados: 0,
+    script: 17, login: null, spaNavegacoes: 0, anunciosPulados: 0,
     qualidadeAlvo: null, qualidadeReal: null, qualidadeApi: null,
     videoAltura: 0, sponsorPulos: 0, qualidadeDesistiu: false,
     sponsorSegmentos: 0, ultimoErro: null
@@ -49,7 +49,11 @@
     var atual = idVideoAtual();
     var daResposta = json.videoDetails && json.videoDetails.videoId;
     if (!atual || !daResposta || daResposta !== atual) return;
-    window.__jaciResposta = json;
+    // Só o que o download usa: resposta inteira (com token/params)
+    // não fica guardada na página.
+    window.__jaciResposta = {
+      streamingData: json.streamingData, videoDetails: json.videoDetails
+    };
   }
 
   // ytInitialPlayerResponse inicial
@@ -63,7 +67,17 @@
     });
   } catch (e) { erroDiag(e); }
 
-  var RE_PLAYER = /\/youtubei\/v1\/(player|next|get_watch)/;
+  // Âncora de host: só youtube.com (e subdomínio) nas rotas do
+  // player — URL de outro host com o mesmo caminho não é limpa
+  // nem alimenta o download.
+  function ehRotaPlayer(url) {
+    try {
+      var u = new URL(url, location.origin);
+      if (!/(^|\.)youtube\.com$/.test(u.hostname)) return false;
+      return /^\/youtubei\/v1\/(player|next|get_watch)(\/|$)/.test(u.pathname) ||
+        u.pathname === '/get_video_info';
+    } catch (e) { return false; }
+  }
 
   // Respostas JSON do player (fetch). Nota B52: Response construído
   // perde response.url/redirect — se o player quebrar por isso, a
@@ -74,7 +88,7 @@
       return fetchOriginal.apply(this, arguments).then(function (resp) {
         try {
           var url = (resp && resp.url) || '';
-          if (!RE_PLAYER.test(url) && url.indexOf('/get_video_info') === -1) return resp;
+          if (!ehRotaPlayer(url)) return resp;
           return resp.clone().json().then(function (json) {
             limpar(json); guardarResposta(json);
             var cab = new Headers(resp.headers);
@@ -110,7 +124,7 @@
     function textoLimpo(xhr) {
       if (xhr.__jaciLimpo !== null && xhr.__jaciLimpo !== undefined) return xhr.__jaciLimpo;
       var bruto = descTexto.get.call(xhr);
-      if (!xhr.__jaciUrl || !RE_PLAYER.test(xhr.__jaciUrl) || xhr.readyState !== 4 || !bruto) {
+      if (!xhr.__jaciUrl || !ehRotaPlayer(xhr.__jaciUrl) || xhr.readyState !== 4 || !bruto) {
         return bruto;
       }
       try {
@@ -133,7 +147,7 @@
       Object.defineProperty(proto, 'response', {
         configurable: true, enumerable: true,
         get: function () {
-          if (!this.__jaciUrl || !RE_PLAYER.test(this.__jaciUrl) || this.readyState !== 4) {
+          if (!this.__jaciUrl || !ehRotaPlayer(this.__jaciUrl) || this.readyState !== 4) {
             return descResp.get.call(this);
           }
           if (this.responseType === 'json') {
@@ -358,6 +372,13 @@
     if (mudoAntes) { mudoAntes.video.muted = mudoAntes.muted; mudoAntes = null; }
   });
   document.addEventListener('yt-navigate-finish', function () { diag.spaNavegacoes++; });
+  // Voltar/avançar (popstate) também troca o vídeo: resposta do
+  // anterior não pode alimentar download do novo.
+  window.addEventListener('popstate', function () {
+    window.__jaciResposta = null;
+    resetQualidade();
+    if (mudoAntes) { mudoAntes.video.muted = mudoAntes.muted; mudoAntes = null; }
+  });
 
   // SponsorBlock (API pública, hash prefixo p/ privacidade): pula
   // patrocínio/auto-promo. P0: geração por vídeo (resposta velha de

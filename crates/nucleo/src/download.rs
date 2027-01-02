@@ -30,6 +30,9 @@ pub struct OpcaoDownload {
     /// dublagem mesmo com bitrate menor (mux não troca o idioma).
     pub audio_padrao: bool,
     pub nome_trilha: String,
+    /// Idioma da trilha (`audioTrack.id` antes do ponto): dedup de
+    /// áudio não junta dublagens de idiomas diferentes.
+    pub idioma_trilha: String,
 }
 
 impl OpcaoDownload {
@@ -72,6 +75,9 @@ fn numero(v: &Value, chave: &str) -> i64 {
 
 /// Só URL https com host de verdade e sem credencial embutida:
 /// `http://` e `https://user@host` não entram na folha de download.
+/// Host com rótulos válidos (alfanuméricos/hífen, TLD alfabético,
+/// sem underscore nem rótulo pelado) — `a..b`, `-x.com`, `x_y.com`
+/// e porta não numérica ficam fora.
 fn url_https_valida(url: &str) -> bool {
     let Some(resto) = url.strip_prefix("https://") else {
         return false;
@@ -80,12 +86,55 @@ fn url_https_valida(url: &str) -> bool {
         return false;
     }
     let autoridade = resto.split(['/', '?', '#']).next().unwrap_or("");
-    !autoridade.is_empty()
-        && !autoridade.contains('@')
-        && autoridade
-            .split(':')
-            .next()
-            .is_some_and(|host| host.contains('.') && !host.starts_with('.'))
+    if autoridade.is_empty() || autoridade.contains('@') {
+        return false;
+    }
+    let (host, porta) = match autoridade.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (autoridade, None),
+    };
+    if porta.is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    if host.len() > 253 || !host.contains('.') {
+        return false;
+    }
+    let mut rotulos = host.split('.').peekable();
+    while let Some(rotulo) = rotulos.next() {
+        let ultimo = rotulos.peek().is_none();
+        if rotulo.is_empty()
+            || rotulo.len() > 63
+            || rotulo.starts_with('-')
+            || rotulo.ends_with('-')
+            || !rotulo
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || (ultimo && (rotulo.len() < 2 || !rotulo.bytes().all(|b| b.is_ascii_alphabetic())))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Caractere invisível de formatação (categoria Cf + bidi): rótulo
+/// com U+202E etc. inverte o texto na folha — filtrado sempre.
+fn invisivel(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
+}
+
+fn rotulo_limpo(texto: &str, teto: usize) -> String {
+    texto
+        .chars()
+        .filter(|c| !invisivel(*c))
+        .take(teto)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Codec declarado no mimeType (`codecs="avc1.640028, mp4a.40.2"`).
@@ -96,10 +145,23 @@ fn codec(mime: &str) -> &str {
         .unwrap_or("")
 }
 
-/// Vídeo que o iPhone exporta/decodifica: mp4 H.264. Sem `codecs=`
-/// declarado só passa progressivo clássico (itag 18/22); adaptativo
-/// exige `avc1` explícito.
-fn video_compativel(mime: &str, itag: i64, adaptativo: bool) -> bool {
+/// Tokens de codec declarados (`codecs="avc1.640028, mp4a.40.2"`):
+/// token de verdade começa com o prefixo — `xavc1`/`avc1x` não contam.
+fn tem_token_codec(mime: &str, prefixo: &str) -> bool {
+    codec(mime).split(',').any(|token| {
+        let token = token.trim().trim_matches('"');
+        token == prefixo
+            || token
+                .strip_prefix(prefixo)
+                .is_some_and(|resto| resto.starts_with('.'))
+    })
+}
+
+/// Vídeo que o iPhone exporta/decodifica: mp4 H.264 com token
+/// `avc1` explícito. Progressivo (áudio+vídeo juntos) exige também
+/// token `mp4a`: sem declarar o áudio, pode ser opus disfarçado e
+/// o arquivo final não toca — fora da folha.
+fn video_compativel(mime: &str, _itag: i64, adaptativo: bool) -> bool {
     if !mime.starts_with("video/mp4") {
         return false;
     }
@@ -112,18 +174,13 @@ fn video_compativel(mime: &str, itag: i64, adaptativo: bool) -> bool {
     {
         return false;
     }
-    if adaptativo {
-        c.contains("avc1")
-    } else {
-        c.contains("avc1") || (c.is_empty() && matches!(itag, 18 | 22))
-    }
+    tem_token_codec(mime, "avc1") && (adaptativo || tem_token_codec(mime, "mp4a"))
 }
 
-/// Áudio AAC em mp4 (opus/webm não vira `.m4a`).
-fn audio_compativel(mime: &str, adaptativo: bool) -> bool {
-    // Adaptativo exige AAC declarado; progressivo clássico pode omitir.
-    mime.starts_with("audio/mp4")
-        && (codec(mime).contains("mp4a") || (!adaptativo && codec(mime).is_empty()))
+/// Áudio AAC em mp4 (opus/webm não vira `.m4a`): token `mp4a`
+/// explícito sempre, adaptativo ou não.
+fn audio_compativel(mime: &str, _adaptativo: bool) -> bool {
+    mime.starts_with("audio/mp4") && tem_token_codec(mime, "mp4a")
 }
 
 fn opcao_de(formato: &Value, adaptativo: bool) -> Option<OpcaoDownload> {
@@ -161,20 +218,20 @@ fn opcao_de(formato: &Value, adaptativo: bool) -> Option<OpcaoDownload> {
         .and_then(|t| t.get("audioIsDefault"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let nome_trilha: String = trilha
-        .map(|t| texto(t, "displayName"))
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(40)
-        .collect();
-    let nome_trilha = nome_trilha.trim().to_string();
-    let qualidade: String = texto(formato, "qualityLabel")
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(24)
-        .collect();
-    let qualidade = qualidade.trim().to_string();
+    let nome_trilha = rotulo_limpo(
+        &trilha.map(|t| texto(t, "displayName")).unwrap_or_default(),
+        40,
+    );
+    let idioma_trilha = rotulo_limpo(
+        trilha
+            .map(|t| texto(t, "id"))
+            .unwrap_or_default()
+            .split('.')
+            .next()
+            .unwrap_or(""),
+        16,
+    );
+    let qualidade = rotulo_limpo(&texto(formato, "qualityLabel"), 24);
     let rotulo = if so_audio {
         let kbps = (bitrate as f64 / 1000.0).round() as i64;
         let base = if kbps > 0 {
@@ -210,6 +267,7 @@ fn opcao_de(formato: &Value, adaptativo: bool) -> Option<OpcaoDownload> {
         url_audio: String::new(),
         audio_padrao,
         nome_trilha,
+        idioma_trilha,
     })
 }
 
@@ -223,13 +281,24 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
     let Some(streaming) = raiz.get("streamingData") else {
         return Vec::new();
     };
+    // Teto de formatos varridos: resposta gigante/adulterada não
+    // vira varredura sem fim (o legítimo tem dezenas).
+    const MAX_FORMATOS: usize = 200;
     let mut opcoes: Vec<OpcaoDownload> = Vec::new();
     if let Some(lista) = streaming.get("formats").and_then(Value::as_array) {
-        opcoes.extend(lista.iter().filter_map(|f| opcao_de(f, false)));
+        opcoes.extend(
+            lista
+                .iter()
+                .take(MAX_FORMATOS)
+                .filter_map(|f| opcao_de(f, false)),
+        );
     }
     if let Some(lista) = streaming.get("adaptiveFormats").and_then(Value::as_array) {
-        let adaptativos: Vec<OpcaoDownload> =
-            lista.iter().filter_map(|f| opcao_de(f, true)).collect();
+        let adaptativos: Vec<OpcaoDownload> = lista
+            .iter()
+            .take(MAX_FORMATOS)
+            .filter_map(|f| opcao_de(f, true))
+            .collect();
         // Melhor áudio por bitrate (tamanho desempata; sem os dois,
         // o primeiro — nunca o último por acidente do max_by_key).
         // Fold first-wins: max_by_key devolveria o ÚLTIMO entre iguais.
@@ -284,12 +353,21 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
             .then(b.tamanho_bytes.cmp(&a.tamanho_bytes))
     });
     // Dedup por (altura, largura, fps) no vídeo e por
-    // (bitrate, trilha padrão) no áudio: uma linha por qualidade,
-    // progressivo primeiro (B12), vertical não some atrás do horizontal.
-    let mut vistas: Vec<(bool, i64, i64, i64, bool)> = Vec::new();
+    // (bitrate, trilha padrão, idioma/nome da trilha) no áudio:
+    // dublagem de outro idioma não some atrás da original (B12).
+    // HashSet, não busca linear na lista.
+    let mut vistas: std::collections::HashSet<(bool, i64, i64, i64, bool, String)> =
+        std::collections::HashSet::new();
     opcoes.retain(|o| {
         let chave = if o.so_audio {
-            (true, o.bitrate, 0, 0, o.audio_padrao)
+            (
+                true,
+                o.bitrate,
+                0,
+                0,
+                o.audio_padrao,
+                format!("{}|{}", o.idioma_trilha, o.nome_trilha),
+            )
         } else {
             (
                 false,
@@ -297,15 +375,12 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
                 o.largura,
                 (o.fps * 100.0).round() as i64,
                 false,
+                String::new(),
             )
         };
-        if vistas.contains(&chave) {
-            false
-        } else {
-            vistas.push(chave);
-            true
-        }
+        vistas.insert(chave)
     });
+    opcoes.truncate(64);
     opcoes
 }
 
@@ -448,6 +523,37 @@ mod testes {
             "vídeo indisponível para este cliente (login/idade/região)"
         );
     }
+    #[test]
+    fn host_rotulos_codec_token_e_bidi() {
+        assert!(url_https_valida("https://rr1---sn.googlevideo.com/v"));
+        assert!(!url_https_valida("https://a..b.com/v"));
+        assert!(!url_https_valida("https://-x.example.com/v"));
+        assert!(!url_https_valida("https://x_y.example.com/v"));
+        assert!(!url_https_valida("https://example.com:abc/v"));
+        assert!(!url_https_valida("https://example.c/v"));
+        // Progressivo sem mp4a declarado fora; token falso fora.
+        let r = r#"{"streamingData":{"formats":[
+          {"itag":18,"url":"https://v.example.com/18","mimeType":"video/mp4; codecs=\"avc1.42001E\"","height":360},
+          {"itag":22,"url":"https://v.example.com/22","mimeType":"video/mp4","height":720},
+          {"itag":59,"url":"https://v.example.com/59","mimeType":"video/mp4; codecs=\"xavc1.1, mp4a.40.2\"","height":480},
+          {"itag":37,"url":"https://v.example.com/37","mimeType":"video/mp4; codecs=\"avc1.640028, mp4a.40.2\"","height":1080,"qualityLabel":"1080p\u202e"}],
+         "adaptiveFormats":[
+          {"itag":140,"url":"https://v.example.com/pt","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":128000,"audioTrack":{"id":"pt-BR.4","displayName":"Português","audioIsDefault":true}},
+          {"itag":141,"url":"https://v.example.com/en","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","averageBitrate":128000,"audioTrack":{"id":"en.4","displayName":"English","audioIsDefault":false}}]}}"#;
+        let opcoes = opcoes_da_resposta(r);
+        // Só 37 + os dois áudios de idiomas diferentes (dedup não junta).
+        assert_eq!(
+            opcoes.iter().map(|o| o.itag).collect::<Vec<_>>(),
+            vec![37, 140, 141]
+        );
+        assert!(
+            !opcoes[0].rotulo.contains('\u{202e}'),
+            "{}",
+            opcoes[0].rotulo
+        );
+        assert_eq!(opcoes[1].idioma_trilha, "pt-BR");
+    }
+
     #[test]
     fn nome_seguro() {
         assert_eq!(nome_arquivo("A/B: teste!", false), "A B teste.mp4");

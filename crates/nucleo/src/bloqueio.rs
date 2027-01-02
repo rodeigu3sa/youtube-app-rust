@@ -65,8 +65,12 @@ fn dominio_valido(dominio: &str) -> bool {
 /// (opções ABP não são suportadas nas duas camadas — descartar é
 /// honesto, fingir suporte não). `*` é o curinga do filtro.
 fn caminho_valido(caminho: &str) -> bool {
+    // Teto de curingas: caminho com `*` demais vira regex cara no
+    // WebKit e casa quase tudo; o nosso uso legítimo tem 1.
     !caminho.is_empty()
         && caminho.len() <= 512
+        && caminho.matches('*').count() <= 3
+        && !caminho.contains("**")
         && caminho.bytes().all(|b| {
             b.is_ascii_graphic()
                 && !matches!(
@@ -91,6 +95,21 @@ fn caminho_valido(caminho: &str) -> bool {
 fn seletor_valido(seletor: &str) -> bool {
     if seletor.is_empty() || seletor.len() > 512 {
         return false;
+    }
+    // Denylist: seletor que apaga a página inteira (html/body/*,
+    // inclusive como primeiro composto) nunca entra, venha de onde vier.
+    for parte in seletor.split(',') {
+        let primeiro = parte
+            .trim()
+            .split([' ', '>', '+', '~'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let base = primeiro.split(['.', '#', '[', ':']).next().unwrap_or("");
+        if matches!(base, "html" | "body" | "*") {
+            return false;
+        }
     }
     let minusculo = seletor.to_ascii_lowercase();
     if minusculo.contains("url(") || minusculo.contains("expression(") {
@@ -158,6 +177,24 @@ fn validar_linha(bruta: &str) -> Option<Regra> {
             None => (alvo, None),
         };
         if !dominio_valido(dominio) || caminho.as_deref().is_some_and(|c| !caminho_valido(c)) {
+            return None;
+        }
+        // Denylist de domínios protegidos: bloquear o domínio inteiro
+        // de youtube/googlevideo (vídeo) ou accounts.google.com
+        // (login) quebra o app; regra com caminho específico de
+        // anúncio continua valendo. google.com pelado também não
+        // (subdomínio de anúncio, ex. adservice, segue permitido).
+        let dominio_minusculo = dominio.to_ascii_lowercase();
+        let protegido_inteiro = ["youtube.com", "googlevideo.com"]
+            .iter()
+            .any(|d| dominio_minusculo == *d || dominio_minusculo.ends_with(&format!(".{d}")));
+        if protegido_inteiro && caminho.is_none() {
+            return None;
+        }
+        if dominio_minusculo == "accounts.google.com"
+            || dominio_minusculo.ends_with(".accounts.google.com")
+            || (dominio_minusculo == "google.com" && caminho.is_none())
+        {
             return None;
         }
         // Parse real: o motor precisa aceitar a regra como rede.
@@ -229,13 +266,11 @@ pub fn definir_filtros(filtros: &str) -> bool {
         .collect::<Vec<_>>()
         .join("\n");
     let novo = Engine::new_with_list_text(texto_limpo);
-    match motor().write() {
-        Ok(mut m) => {
-            *m = novo;
-            true
-        }
-        Err(_) => false,
-    }
+    // Lock envenenado (panic de outra thread) não desliga o bloqueio:
+    // into_inner recupera o motor e a troca acontece igual.
+    let mut m = motor().write().unwrap_or_else(|e| e.into_inner());
+    *m = novo;
+    true
 }
 
 /// A URL deve ser bloqueada antes de carregar?
@@ -243,8 +278,9 @@ pub fn deve_bloquear_url(url: &str, origem: &str) -> bool {
     match Request::new(url, origem, "other", "GET") {
         Ok(requisicao) => motor()
             .read()
-            .map(|m| m.check_network_request(&requisicao).should_block())
-            .unwrap_or(false),
+            .unwrap_or_else(|e| e.into_inner())
+            .check_network_request(&requisicao)
+            .should_block(),
         Err(_) => false,
     }
 }
@@ -291,11 +327,23 @@ pub fn regras_webkit_de(filtros: &str) -> String {
                 dominio, caminho, ..
             } => {
                 let filtro = match &caminho {
-                    Some(c) => format!(
-                        r"^https?://([^/]+\.)?{}/{}",
-                        escapar_regex(&dominio),
-                        escapar_regex(c)
-                    ),
+                    // Âncora de fim: caminho sem `/`/`*` final casa
+                    // fronteira ([/?#]|$), senão /api/stats/ads
+                    // casaria /api/stats/adsfoo; com `/` ou `*` o
+                    // resto é livre mas ancorado em .*$ no fim.
+                    Some(c) => {
+                        let fim = if c.ends_with('/') || c.ends_with('*') {
+                            ".*$"
+                        } else {
+                            "([/?#]|$)"
+                        };
+                        format!(
+                            r"^https?://([^/]+\.)?{}/{}{}",
+                            escapar_regex(&dominio),
+                            escapar_regex(c),
+                            fim
+                        )
+                    }
                     None => format!(r"^https?://([^/]+\.)?{}([/?#:]|$)", escapar_regex(&dominio)),
                 };
                 let proprio = dominio == "youtube.com" || dominio.ends_with(".youtube.com");
@@ -408,6 +456,24 @@ site-ruim##.ad\n";
     }
 
     #[test]
+    fn denylist_protegidos_e_curingas() {
+        // Domínio protegido inteiro fora; caminho de anúncio fica.
+        let lista = "||youtube.com^\n||m.youtube.com^\n||googlevideo.com^\n\
+                     ||accounts.google.com^\n||accounts.google.com/signin^\n\
+                     ||google.com^\n||adservice.google.com^\n\
+                     ||youtube.com/pagead/^\n||ok.com/a*b*c*d*e^\n\
+                     m.youtube.com##body\nm.youtube.com##.ad-container\n";
+        let json = regras_webkit_de(lista);
+        let regras: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        assert_eq!(regras.len(), 3, "{json}"); // adservice, pagead, .ad-container
+        assert!(json.contains("adservice"));
+        assert!(json.contains(r"youtube\\.com/pagead/.*$"), "{json}");
+        // Âncora de fronteira em caminho sem barra final.
+        let json2 = regras_webkit_de("||youtube.com/api/stats/ads^\n");
+        assert!(json2.contains(r"ads([/?#]|$)"), "{json2}");
+    }
+
+    #[test]
     fn teto_de_regras_e_dedup() {
         let mut lista = String::new();
         for i in 0..(MAX_REGRAS + 500) {
@@ -428,6 +494,11 @@ site-ruim##.ad\n";
         assert!(!dominio_valido("youtube.com:443"));
         assert!(seletor_valido("ytm-ad-slot-renderer"));
         assert!(seletor_valido("[aria-label=\"Anúncio\"]"));
+        assert!(!seletor_valido("html"));
+        assert!(!seletor_valido("body > div"));
+        assert!(!seletor_valido("*"));
+        assert!(!seletor_valido(".ok, body.jaci"));
+        assert!(seletor_valido("ytm-ad-slot-renderer"));
         assert!(!seletor_valido(".x{background:url(evil)}"));
         assert!(!seletor_valido(".a;.b"));
     }

@@ -23,8 +23,8 @@ import UIKit
 /// volta pra anterior/embutida (script já injetado nesta sessão
 /// não sai; o rollback vale na abertura seguinte).
 enum AtualizadorOTA {
-    /// Versão dos scripts embutidos neste binário (= OTA v16).
-    static let versaoEmbutida = 16
+    /// Versão dos scripts embutidos neste binário (= OTA v17).
+    static let versaoEmbutida = 17
     static let permitidos: Set<String> = ["script-layout.js", "script-player.js", "filtros.txt"]
     /// Aberturas seguidas sem confirmação antes de bloquear.
     private static let limiteAberturasSemSaude = 3
@@ -52,8 +52,22 @@ enum AtualizadorOTA {
 
     static func versaoInstalada() -> Int { lerInteiro("versao.txt") }
     private static func versaoAnterior() -> Int { lerInteiro("anterior.txt") }
-    /// Versão bloqueada pelo circuit-breaker (0 = nenhuma).
-    static func versaoBloqueada() -> Int { lerInteiro("bloqueada.txt") }
+    /// Conjunto de versões bloqueadas pelo circuit-breaker (arquivo
+    /// guarda lista separada por vírgula; formato antigo de um só
+    /// número continua lendo).
+    static func versoesBloqueadas() -> Set<Int> {
+        let texto = (try? String(
+            contentsOf: pasta.appendingPathComponent("bloqueada.txt"),
+            encoding: .utf8)) ?? ""
+        return Set(texto.split(separator: ",").compactMap {
+            Int($0.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.filter { $0 > 0 })
+    }
+    /// Maior versão bloqueada (0 = nenhuma), pro diagnóstico.
+    static func versaoBloqueada() -> Int { versoesBloqueadas().max() ?? 0 }
+    static func estaBloqueada(_ versao: Int) -> Bool {
+        versoesBloqueadas().contains(versao)
+    }
 
     /// Último evento do OTA pro diagnóstico (sem URL/token).
     static func statusDiag() -> String {
@@ -103,19 +117,28 @@ enum AtualizadorOTA {
         Pacote(layout: nil, player: nil, filtros: nil, versao: versaoEmbutida)
     }
 
+    /// Pacote em uso nesta sessão (cache da abertura): snapshot e
+    /// diagnóstico mostram o que está rodando, não o que acabou de
+    /// baixar pra próxima abertura.
+    private static var pacoteCache: Pacote?
+
     static func snapshot() -> Pacote {
+        if let pacoteCache { return pacoteCache }
+        return snapshotDoDisco()
+    }
+
+    private static func snapshotDoDisco() -> Pacote {
         let versao = versaoInstalada()
         // OTA mais velho que o embutido não rebaixa o app (B38).
         guard versao >= versaoEmbutida else { return pacoteEmbutido() }
-        let bloqueada = versaoBloqueada()
-        if versao != bloqueada,
+        if !estaBloqueada(versao),
            let completo = pacoteCompleto(
                pasta.appendingPathComponent("v\(versao)", isDirectory: true),
                versao: versao) {
             return completo
         }
         let anteriorVersao = versaoAnterior()
-        if anteriorVersao >= versaoEmbutida, anteriorVersao != bloqueada,
+        if anteriorVersao >= versaoEmbutida, !estaBloqueada(anteriorVersao),
            anteriorVersao != versao,
            let completo = pacoteCompleto(
                pasta.appendingPathComponent("v\(anteriorVersao)", isDirectory: true),
@@ -124,7 +147,7 @@ enum AtualizadorOTA {
         }
         // Legado pré-B40 (arquivos soltos), só completo e só se a
         // versão instalada não foi bloqueada (legado pode ser ela).
-        if versao != bloqueada, let completo = pacoteCompleto(pasta, versao: versao) {
+        if !estaBloqueada(versao), let completo = pacoteCompleto(pasta, versao: versao) {
             return completo
         }
         return pacoteEmbutido()
@@ -142,13 +165,16 @@ enum AtualizadorOTA {
     /// quebrado, página que não termina), bloqueia a versão e já
     /// devolve anterior/embutido nesta abertura.
     static func pacoteParaAbertura() -> Pacote {
+        // Cache da sessão inteira: toda webview nasce com o MESMO
+        // pacote, mesmo se um OTA novo baixar no meio.
+        if let pacoteCache { return pacoteCache }
         if aberturaRegistrada { return snapshot() }
         aberturaRegistrada = true
         podar(manter: [versaoInstalada(), versaoAnterior()])
-        var pacote = snapshot()
+        var pacote = snapshotDoDisco()
         versaoEmUso = pacote.versao
         emUsoVeioDoOTA = pacote.layout != nil
-        guard emUsoVeioDoOTA else { return pacote }
+        guard emUsoVeioDoOTA else { pacoteCache = pacote; return pacote }
         let tentativas = (lerInteiro("tentativas-versao.txt") == pacote.versao
             ? lerInteiro("tentativas.txt") : 0) + 1
         escrever(String(pacote.versao), em: "tentativas-versao.txt")
@@ -156,10 +182,11 @@ enum AtualizadorOTA {
         if tentativas >= limiteAberturasSemSaude {
             bloquear(pacote.versao,
                      motivo: "\(tentativas) aberturas sem confirmação de saúde")
-            pacote = snapshot()
+            pacote = snapshotDoDisco()
             versaoEmUso = pacote.versao
             emUsoVeioDoOTA = pacote.layout != nil
         }
+        pacoteCache = pacote
         return pacote
     }
 
@@ -181,7 +208,7 @@ enum AtualizadorOTA {
     /// a versão; a próxima abertura volta pra anterior/embutida.
     static func registrarFalha(_ motivo: String) {
         guard emUsoVeioDoOTA, !confirmadoNestaAbertura,
-              let versao = versaoEmUso, versao != versaoBloqueada() else { return }
+              let versao = versaoEmUso, !estaBloqueada(versao) else { return }
         let falhas = (lerInteiro("falhas-versao.txt") == versao
             ? lerInteiro("falhas.txt") : 0) + 1
         escrever(String(versao), em: "falhas-versao.txt")
@@ -194,7 +221,10 @@ enum AtualizadorOTA {
     }
 
     private static func bloquear(_ versao: Int, motivo: String) {
-        escrever(String(versao), em: "bloqueada.txt")
+        var bloqueadas = versoesBloqueadas()
+        bloqueadas.insert(versao)
+        escrever(bloqueadas.sorted().map(String.init).joined(separator: ","),
+                 em: "bloqueada.txt")
         escrever("0", em: "tentativas.txt")
         escrever("0", em: "falhas.txt")
         definirStatus(
@@ -219,7 +249,7 @@ enum AtualizadorOTA {
     /// bloqueada pelo circuit-breaker não se repara (espera nova).
     static var precisaReparo: Bool {
         let versao = versaoInstalada()
-        guard versao >= versaoEmbutida, versao != versaoBloqueada() else { return false }
+        guard versao >= versaoEmbutida, !estaBloqueada(versao) else { return false }
         return pacoteCompleto(
             pasta.appendingPathComponent("v\(versao)", isDirectory: true),
             versao: versao) == nil
@@ -255,8 +285,21 @@ enum AtualizadorOTA {
         return dados
     }
 
+    private static var verificando = false
+    private static let travaVerificar = NSLock()
+
     static func verificar() {
+        // Trava: uma verificação por vez, chamada repetida ignora.
+        travaVerificar.lock()
+        if verificando { travaVerificar.unlock(); return }
+        verificando = true
+        travaVerificar.unlock()
         Task.detached(priority: .background) {
+            defer {
+                travaVerificar.lock()
+                verificando = false
+                travaVerificar.unlock()
+            }
             #if canImport(UIKit)
             let tarefa = await MainActor.run { () -> UIBackgroundTaskIdentifier in
                 var id: UIBackgroundTaskIdentifier = .invalid
@@ -294,9 +337,18 @@ enum AtualizadorOTA {
 
             // Sem downgrade; mesma versão só pra reparar (B37);
             // versão bloqueada pelo circuit-breaker não volta.
-            let versaoNova = (json["versao"] as? NSNumber)?.intValue ?? 0
+            // Versão do manifesto: inteiro de verdade (não 17.5,
+            // não true) dentro de faixa sã.
+            guard let numeroVersao = json["versao"] as? NSNumber,
+                  !["c", "d", "f"].contains(String(cString: numeroVersao.objCType)),
+                  (1...9_999).contains(numeroVersao.intValue)
+            else {
+                definirStatus("verificação falhou: versão do manifesto inválida")
+                return
+            }
+            let versaoNova = numeroVersao.intValue
             let versaoAtual = versaoInstalada()
-            if versaoNova == versaoBloqueada(), versaoNova >= versaoEmbutida {
+            if estaBloqueada(versaoNova), versaoNova >= versaoEmbutida {
                 definirStatus(
                     "v\(versaoNova) bloqueada pelo circuit-breaker; aguardando versão nova")
                 return
@@ -365,7 +417,7 @@ enum AtualizadorOTA {
                 }
                 if let lixo { try? fm.removeItem(at: lixo) }
                 if versaoAtual >= versaoEmbutida, versaoNova != versaoAtual,
-                   versaoAtual != versaoBloqueada() {
+                   !estaBloqueada(versaoAtual) {
                     escrever(String(versaoAtual), em: "anterior.txt")
                 }
                 guard escrever(String(versaoNova), em: "versao.txt") else {

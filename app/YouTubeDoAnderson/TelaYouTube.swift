@@ -47,8 +47,16 @@ final class PonteWeb: ObservableObject {
     @Published var estadoPlayer: EstadoPlayer = .oculto
     @Published var ilhaRecolhida = false
     @Published var erroCarga: String?
+    /// Chave dona do erro (retry recarrega ESTA webview, não outra).
+    @Published var erroCargaChave: String?
     @Published private(set) var chavesCriadas: Set<String> = []
     @Published private(set) var snapshots: [String: UIImage] = [:]
+    /// Abas renascendo do despejo: snapshot cobre até o didFinish.
+    @Published private(set) var renascendo: Set<String> = []
+    /// Arrasto do player expandido (barra nativa ou gesto no vídeo
+    /// via ponte JS): offset + trava de toque atrás.
+    @Published var deslocamentoArrastoPlayer: CGFloat = 0
+    @Published var arrastandoPlayer = false
 
     private var webs: [String: WKWebView] = [:]
     private var coordenadores: [String: Coordenador] = [:]
@@ -59,9 +67,13 @@ final class PonteWeb: ObservableObject {
     /// player é papel separado; aba despejada guarda URL+scroll
     /// +snapshot e renasce restaurando, sem skeleton de aba nova.
     private let limiteAbasVivas = 3
+    /// Player conta no orçamento: teto de webviews vivas no total.
+    private let limiteWebsVivas = 4
     private var ordemUso: [String] = []
     private var estadoSalvo: [String: (url: URL, rolagem: CGFloat)] = [:]
-    var recarregouAposCrash = false
+    /// Origem registrada de cada webview (de onde foi aberta).
+    private(set) var origens: [String: String] = [:]
+    var recarregouAposCrash: Set<String> = []
 
     static let chavePlayer = "player"
 
@@ -73,6 +85,10 @@ final class PonteWeb: ObservableObject {
     var webPlayer: WKWebView? { webs[Self.chavePlayer] }
     var playerCriado: Bool { webs[Self.chavePlayer] != nil }
 
+    /// Webview existente SEM criar e SEM registrar uso: timer/diag
+    /// consultam sem recriar a Home nem bagunçar o LRU.
+    func webExistente(_ chave: String) -> WKWebView? { webs[chave] }
+
     // MARK: - Criação preguiçosa (cache vivo)
 
     func webView(para chave: String) -> WKWebView {
@@ -80,9 +96,10 @@ final class PonteWeb: ObservableObject {
             registrarUso(chave)
             return existente
         }
-        if AbaApp(rawValue: chave) != nil { despejarSePreciso() }
+        despejarSePreciso(paraCriar: chave)
 
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
@@ -92,7 +109,8 @@ final class PonteWeb: ObservableObject {
 
         let coordenador = Coordenador(chave: chave, ponte: self)
         coordenadores[chave] = coordenador
-        for nome in ["jaciVideo", "jaciShorts", "jaciMinimizar"] {
+        for nome in ["jaciVideo", "jaciShorts", "jaciMinimizar",
+                     "jaciAba", "jaciArrastar", "jaciPipSaiu"] {
             config.userContentController.add(coordenador, name: nome)
         }
         if let regraBloqueio {
@@ -131,6 +149,10 @@ final class PonteWeb: ObservableObject {
         web.scrollView.backgroundColor = .systemBackground
         coordenador.observarRolagem(de: web)
         webs[chave] = web
+        origens[chave] = abaAtiva.rawValue // aberta a partir da aba ativa
+        if estadoSalvo[chave] != nil || snapshots[chave] != nil {
+            renascendo.insert(chave) // snapshot cobre até didFinish
+        }
         if !chavesCriadas.contains(chave) { chavesCriadas.insert(chave) }
 
         // Aba fora de foco nasce com mídia suspensa: pré-aquecer
@@ -156,28 +178,61 @@ final class PonteWeb: ObservableObject {
         ordemUso.append(chave)
     }
 
-    /// Despeja a aba inativa menos usada quando o teto estoura.
-    private func despejarSePreciso() {
-        let abasVivas = webs.keys.filter { AbaApp(rawValue: $0) != nil }
-        guard abasVivas.count >= limiteAbasVivas else { return }
-        guard let vitima = ordemUso.first(where: {
-            AbaApp(rawValue: $0) != nil && $0 != abaAtiva.rawValue && webs[$0] != nil
-        }), let web = webs[vitima] else { return }
-        capturarSnapshot(vitima)
-        if let url = web.url {
-            estadoSalvo[vitima] = (url, web.scrollView.contentOffset.y)
+    /// Despeja abas inativas (LRU) até caber no orçamento: teto de
+    /// abas, teto de webviews (player conta) e, ao abrir vídeo,
+    /// despeja pra no máx. 1 aba inativa além da ativa/início
+    /// (dentro do teto de 2: player + ativa + início + 1 = 4 webs).
+    /// Início NUNCA é
+    /// despejada (Home viva é o ponto do cache), nem a ativa, nem
+    /// o player, nem a chave que está nascendo.
+    private func despejarSePreciso(paraCriar chaveNova: String) {
+        func inativasAlemProtegidas() -> Int {
+            webs.keys.filter {
+                AbaApp(rawValue: $0) != nil && $0 != abaAtiva.rawValue
+                    && $0 != AbaApp.inicio.rawValue
+            }.count
         }
-        web.stopLoading()
-        web.setAllMediaPlaybackSuspended(true, completionHandler: nil)
-        webs.removeValue(forKey: vitima)
-        coordenadores.removeValue(forKey: vitima)
-        chavesCriadas.remove(vitima)
-        ordemUso.removeAll { $0 == vitima }
+        func precisa() -> Bool {
+            let abas = webs.keys.filter { AbaApp(rawValue: $0) != nil }.count
+            if AbaApp(rawValue: chaveNova) != nil, abas >= limiteAbasVivas { return true }
+            if webs.count >= limiteWebsVivas { return true }
+            if chaveNova == Self.chavePlayer, inativasAlemProtegidas() > 1 { return true }
+            return false
+        }
+        while precisa() {
+            guard let vitima = ordemUso.first(where: {
+                AbaApp(rawValue: $0) != nil && $0 != abaAtiva.rawValue
+                    && $0 != AbaApp.inicio.rawValue && $0 != chaveNova
+                    && webs[$0] != nil
+            }), let web = webs[vitima] else { return }
+            capturarSnapshot(vitima)
+            if let url = web.url {
+                estadoSalvo[vitima] = (url, web.scrollView.contentOffset.y)
+            }
+            web.stopLoading()
+            web.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+            webs.removeValue(forKey: vitima)
+            coordenadores.removeValue(forKey: vitima)
+            chavesCriadas.remove(vitima)
+            ordemUso.removeAll { $0 == vitima }
+        }
     }
 
-    /// Scroll salvo da aba despejada, pra restaurar ao renascer.
-    func rolagemSalva(_ chave: String) -> CGFloat? {
-        estadoSalvo[chave]?.rolagem
+    /// Scroll salvo da aba despejada, consumido UMA vez: restaurar
+    /// de novo num didFinish seguinte puxaria a aba pra trás.
+    func consumirRolagemSalva(_ chave: String) -> CGFloat? {
+        guard let salvo = estadoSalvo[chave] else { return nil }
+        estadoSalvo[chave] = (salvo.url, 0)
+        return salvo.rolagem
+    }
+
+    /// URL salva da aba despejada (Home renasce onde estava).
+    func urlSalva(_ chave: String) -> URL? { estadoSalvo[chave]?.url }
+
+    /// Aba renascida terminou: snapshot sai e o estado limpa.
+    func terminouRenascimento(_ chave: String) {
+        renascendo.remove(chave)
+        snapshots.removeValue(forKey: chave)
     }
 
     /// Content blocker do núcleo Rust compilado uma vez e reusado
@@ -187,8 +242,10 @@ final class PonteWeb: ObservableObject {
         _ web: WKWebView, pacote: AtualizadorOTA.Pacote
     ) {
         func carregarInicial() {
-            if web.url == nil, let u = URL(string: AbaApp.inicio.urlInicial) {
-                web.load(URLRequest(url: u))
+            if web.url == nil {
+                let destino = urlSalva(AbaApp.inicio.rawValue)
+                    ?? URL(string: AbaApp.inicio.urlInicial)
+                if let destino { web.load(URLRequest(url: destino)) }
             }
         }
         guard !compilandoRegra else { carregarInicial(); return }
@@ -207,6 +264,7 @@ final class PonteWeb: ObservableObject {
             ponteiroRegras = jaci_regras_webkit(&tamanhoRegras)
         }
         guard let ponteiro = ponteiroRegras, tamanhoRegras > 0 else {
+            compilandoRegra = false // falha não trava a próxima tentativa
             carregarInicial()
             return
         }
@@ -216,6 +274,7 @@ final class PonteWeb: ObservableObject {
         let identificador = "jaci-bloqueio-" + SHA256.hash(data: Data(json.utf8))
             .map { String(format: "%02x", $0) }.joined().prefix(16)
         guard let loja = WKContentRuleListStore.default() else {
+            compilandoRegra = false
             carregarInicial() // sem loja: motor Rust segue bloqueando
             return
         }
@@ -231,6 +290,7 @@ final class PonteWeb: ObservableObject {
         loja.compileContentRuleList(
             forIdentifier: identificador, encodedContentRuleList: json
         ) { [weak self] lista, _ in
+            self?.compilandoRegra = false // sucesso ou falha: destrava
             if let lista {
                 if let self {
                     self.regraBloqueio = lista
@@ -279,12 +339,18 @@ final class PonteWeb: ObservableObject {
             return
         }
         capturarSnapshot(abaAtiva.rawValue)
+        let saindo = abaAtiva
         let destino = webView(para: aba.rawValue)
         registrarUso(aba.rawValue)
-        // Aba que sai suspende mídia (Shorts/Music não tocam atrás);
-        // player em mini continua tocando por cima.
-        webAbaAtiva?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
-        destino.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        // Aba que sai suspende mídia (Shorts não toca atrás), exceto
+        // Music com player oculto: música continua ao sair da aba.
+        // Com player aberto, destino NÃO dessuspende (áudio é do vídeo).
+        if !(saindo == .music && estadoPlayer == .oculto) {
+            webAbaAtiva?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+        }
+        if estadoPlayer == .oculto {
+            destino.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
             abaAtiva = aba
             ilhaRecolhida = false
@@ -292,8 +358,18 @@ final class PonteWeb: ObservableObject {
     }
 
     func abrirVideo(_ url: URL) {
+        try? AVAudioSession.sharedInstance().setActive(true)
         let player = webView(para: Self.chavePlayer)
+        // Mídia das abas suspende: só o vídeo toca.
+        for (chave, web) in webs where chave != Self.chavePlayer {
+            web.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+        }
         player.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        player.evaluateJavaScript(
+            "(()=>{try{if(document.pictureInPictureElement)document.exitPictureInPicture();"
+            + "const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');"
+            + "if(v&&v.webkitPresentationMode==='picture-in-picture')v.webkitSetPresentationMode('inline')}catch(e){}})()",
+            completionHandler: nil)
         if player.url?.absoluteString != url.absoluteString {
             // Relacionado dentro do player: SPA, sem recarregar a
             // página; primeira abertura carrega de verdade.
@@ -331,6 +407,12 @@ final class PonteWeb: ObservableObject {
 
     func expandirPlayer() {
         guard estadoPlayer == .mini else { return }
+        // Expandir sai do PiP se ele estiver ativo.
+        webPlayer?.evaluateJavaScript(
+            "(()=>{try{if(document.pictureInPictureElement)document.exitPictureInPicture();"
+            + "const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');"
+            + "if(v&&v.webkitPresentationMode==='picture-in-picture')v.webkitSetPresentationMode('inline')}catch(e){}})()",
+            completionHandler: nil)
         webPlayer?.evaluateJavaScript(
             "window.__jaciMini&&window.__jaciMini(false)", completionHandler: nil)
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
@@ -344,6 +426,10 @@ final class PonteWeb: ObservableObject {
             + "window.__jaciMini&&window.__jaciMini(false)})()",
             completionHandler: nil)
         webPlayer?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+        // Aba ativa volta a poder tocar (Music/Shorts).
+        webAbaAtiva?.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+        deslocamentoArrastoPlayer = 0
+        arrastandoPlayer = false
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
             estadoPlayer = .oculto
         }
@@ -382,6 +468,7 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
                tipo == AVAudioSession.InterruptionType.ended.rawValue {
                 try? AVAudioSession.sharedInstance()
                     .setCategory(.playback, mode: .moviePlayback)
+                try? AVAudioSession.sharedInstance().setActive(true)
             }
         }
     }
@@ -413,8 +500,15 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
             ultimoDeslocamento = deslocamento
             return
         }
-        deltaAcumulado += deslocamento - ultimoDeslocamento
+        let passo = deslocamento - ultimoDeslocamento
         ultimoDeslocamento = deslocamento
+        // Inversão de direção reseta o acumulado: descer muito e
+        // subir um pouco já conta como subir, sem pagar a dívida.
+        if (passo > 0 && deltaAcumulado < 0) || (passo < 0 && deltaAcumulado > 0) {
+            deltaAcumulado = passo
+        } else {
+            deltaAcumulado += passo
+        }
         let recolhe = jaci_ilha_recolhe(
             Double(deslocamento), Double(deltaAcumulado),
             ponte.ilhaRecolhida ? 1 : 0) == 1
@@ -433,41 +527,125 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
         didReceive message: WKScriptMessage
     ) {
         guard let ponte else { return }
+        // Só main frame de host youtube.com manda na casca: iframe
+        // de anúncio/embed não abre vídeo nem minimiza nada.
+        guard message.frameInfo.isMainFrame,
+              let host = message.frameInfo.request.url?.host,
+              host == "youtube.com" || host.hasSuffix(".youtube.com")
+        else { return }
         switch message.name {
         case "jaciVideo":
-            if let texto = message.body as? String, let url = URL(string: texto) {
+            // Destino validado: /watch de youtube (não Music).
+            if let texto = message.body as? String, let url = URL(string: texto),
+               let destino = url.host,
+               destino == "youtube.com" || destino.hasSuffix(".youtube.com"),
+               destino != "music.youtube.com",
+               url.path == "/watch" || url.path.hasPrefix("/watch/") {
                 ponte.abrirVideo(url)
             }
         case "jaciShorts":
-            if let texto = message.body as? String, let url = URL(string: texto) {
+            if let texto = message.body as? String, let url = URL(string: texto),
+               let destino = url.host,
+               destino == "youtube.com" || destino.hasSuffix(".youtube.com"),
+               destino != "music.youtube.com",
+               url.path.hasPrefix("/shorts/") {
                 let shorts = ponte.webView(para: AbaApp.shorts.rawValue)
                 if shorts.url?.absoluteString != url.absoluteString {
                     shorts.load(URLRequest(url: url))
                 }
                 ponte.trocarAba(.shorts)
             }
+        case "jaciAba":
+            // Music/Você interceptados no clique: aba própria.
+            if let texto = message.body as? String, let url = URL(string: texto),
+               let destino = url.host,
+               destino == "youtube.com" || destino.hasSuffix(".youtube.com") {
+                let codigo = jaci_aba_url(url.host ?? "", url.path)
+                if codigo == 4 {
+                    ponte.abrirVideo(url)
+                } else if let aba = AbaApp.de(codigo: codigo), aba.rawValue != chave {
+                    if ponte.estadoPlayer == .expandido { ponte.minimizarPlayer() }
+                    let web = ponte.webView(para: aba.rawValue)
+                    if web.url?.absoluteString != url.absoluteString {
+                        web.load(URLRequest(url: url))
+                    }
+                    ponte.trocarAba(aba)
+                }
+            }
         case "jaciMinimizar":
-            ponte.minimizarPlayer()
+            if chave == PonteWeb.chavePlayer { ponte.minimizarPlayer() }
+        case "jaciArrastar":
+            // Gesto no vídeo segue o dedo: dy contínuo vira offset
+            // nativo; fim acima do limiar minimiza, cancelado volta.
+            guard chave == PonteWeb.chavePlayer,
+                  ponte.estadoPlayer == .expandido,
+                  let corpo = message.body as? [String: Any] else { return }
+            let dy = (corpo["dy"] as? NSNumber)?.doubleValue ?? 0
+            let fim = (corpo["fim"] as? NSNumber)?.boolValue ?? false
+            let cancelado = (corpo["cancelado"] as? NSNumber)?.boolValue ?? false
+            if fim {
+                ponte.arrastandoPlayer = false
+                if !cancelado, dy > 90 {
+                    ponte.deslocamentoArrastoPlayer = 0
+                    ponte.minimizarPlayer()
+                } else {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                        ponte.deslocamentoArrastoPlayer = 0
+                    }
+                }
+            } else {
+                ponte.arrastandoPlayer = true
+                ponte.deslocamentoArrastoPlayer = max(0, CGFloat(dy))
+            }
+        case "jaciPipSaiu":
+            // Saiu do PiP: volta como mini, nunca some com o vídeo.
+            if chave == PonteWeb.chavePlayer, ponte.estadoPlayer == .oculto {
+                ponte.estadoPlayer = .mini
+                ponte.webPlayer?.evaluateJavaScript(
+                    "window.__jaciMini&&window.__jaciMini(true)",
+                    completionHandler: nil)
+            }
         default:
             break
         }
     }
 
-    /// Hosts que ficam dentro do app (mesma regra nas duas portas).
+    /// Hosts que ficam dentro do app: só youtube, googlevideo e a
+    /// conta Google (login). google.com/youtu.be genéricos saem.
     static func dentroDoApp(_ url: URL) -> Bool {
         guard let host = url.host else { return false }
-        return ["youtube.com", "youtu.be", "google.com", "googlevideo.com"]
+        if host == "accounts.google.com" { return true }
+        return ["youtube.com", "googlevideo.com"]
             .contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    /// Esquema externo permitido abrir fora: https/tel/mailto.
+    static func abrirExterno(_ url: URL) {
+        guard let esquema = url.scheme?.lowercased(),
+              ["https", "tel", "mailto"].contains(esquema) else { return }
+        UIApplication.shared.open(url)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url {
+        if let url = navigationAction.request.url, let ponte {
             if Self.dentroDoApp(url) {
-                webView.load(navigationAction.request)
+                // Janela nova aplica a mesma rota: vídeo vira
+                // overlay, Shorts/Music/Você vão pra aba própria.
+                let codigo = jaci_aba_url(url.host ?? "", url.path)
+                if codigo == 4 {
+                    ponte.abrirVideo(url)
+                } else if let aba = AbaApp.de(codigo: codigo),
+                          aba.rawValue != chave, chave != PonteWeb.chavePlayer {
+                    let web = ponte.webView(para: aba.rawValue)
+                    web.load(URLRequest(url: url))
+                    ponte.trocarAba(aba)
+                } else {
+                    webView.load(navigationAction.request)
+                }
             } else {
-                UIApplication.shared.open(url)
+                Self.abrirExterno(url)
             }
         }
         return nil
@@ -482,14 +660,22 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
             decisionHandler(.allow)
             return
         }
+        // Esquema não-web (tel/mailto/app externo): só https/tel/
+        // mailto abrem fora; o resto é cancelado sem abrir nada.
+        if let esquema = url.scheme?.lowercased(),
+           !["http", "https", "about", "data", "blob", "javascript"].contains(esquema) {
+            Self.abrirExterno(url)
+            decisionHandler(.cancel)
+            return
+        }
         let origem = webView.url?.absoluteString ?? "https://m.youtube.com/"
         if jaci_deve_bloquear_url(url.absoluteString, origem) == 1 {
             decisionHandler(.cancel)
             return
         }
-        // Vídeo/Shorts tocado numa aba abre no overlay/aba certa,
-        // nunca navega a aba por baixo (Home preservada). Cobre o
-        // toque que a interceptação JS não pegou.
+        // Vídeo/Shorts/Music/Você tocados numa aba abrem no
+        // overlay/aba certa, nunca navegam a aba por baixo (Home
+        // preservada). Cobre o toque que a interceptação JS não pegou.
         if navigationAction.navigationType == .linkActivated,
            chave != PonteWeb.chavePlayer, let ponte {
             let abaDestino = jaci_aba_url(url.host ?? "", url.path)
@@ -498,56 +684,91 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
                 ponte.abrirVideo(url)
                 return
             }
-            if abaDestino == 1, chave != AbaApp.shorts.rawValue {
+            if let aba = AbaApp.de(codigo: abaDestino),
+               aba != .inicio, aba.rawValue != chave {
                 decisionHandler(.cancel)
-                let shorts = ponte.webView(para: AbaApp.shorts.rawValue)
-                shorts.load(URLRequest(url: url))
-                ponte.trocarAba(.shorts)
+                let web = ponte.webView(para: aba.rawValue)
+                if web.url?.absoluteString != url.absoluteString {
+                    web.load(URLRequest(url: url))
+                }
+                ponte.trocarAba(aba)
                 return
             }
         }
         if navigationAction.navigationType == .linkActivated, !Self.dentroDoApp(url) {
-            UIApplication.shared.open(url)
+            Self.abrirExterno(url)
             decisionHandler(.cancel)
             return
         }
         decisionHandler(.allow)
     }
 
+    /// Erro que não é erro pro usuário: cancelado (troca de rota)
+    /// e frame-load-interrupted (WebKit 102, navegação substituída).
+    private func erroIgnoravel(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return true }
+        if ns.domain == "WebKitErrorDomain", ns.code == 102 { return true }
+        return false
+    }
+
+    /// Só a superfície em foco (aba ativa ou player aberto) mostra
+    /// erro; aba escondida falhando não interrompe quem assiste.
+    private var emFoco: Bool {
+        guard let ponte else { return false }
+        return chave == ponte.abaAtiva.rawValue
+            || (chave == PonteWeb.chavePlayer && ponte.estadoPlayer != .oculto)
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
-        let ns = error as NSError
-        if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
-        PonteWeb.compartilhada.erroCarga =
-            "Não carregou (\(ns.localizedDescription)). Confira a conexão e tente de novo."
+        if erroIgnoravel(error) { return }
+        if chave == AbaApp.inicio.rawValue {
+            AtualizadorOTA.registrarFalha("Home falhou ao carregar")
+        }
+        guard emFoco, let ponte else { return }
+        ponte.erroCargaChave = chave
+        ponte.erroCarga =
+            "Não carregou (\((error as NSError).localizedDescription)). Confira a conexão e tente de novo."
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
                  withError error: Error) {
-        let ns = error as NSError
-        if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
-        PonteWeb.compartilhada.erroCarga =
-            "A página falhou ao carregar (\(ns.localizedDescription))."
+        if erroIgnoravel(error) { return }
+        if chave == AbaApp.inicio.rawValue {
+            AtualizadorOTA.registrarFalha("Home falhou ao carregar")
+        }
+        guard emFoco, let ponte else { return }
+        ponte.erroCargaChave = chave
+        ponte.erroCarga =
+            "A página falhou ao carregar (\((error as NSError).localizedDescription))."
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         AtualizadorOTA.registrarFalha("processo web terminou")
-        if PonteWeb.compartilhada.recarregouAposCrash {
-            PonteWeb.compartilhada.erroCarga = "A página travou duas vezes. Toque em tentar de novo."
+        guard emFoco, let ponte else { return }
+        if ponte.recarregouAposCrash.contains(chave) {
+            ponte.erroCargaChave = chave
+            ponte.erroCarga = "A página travou duas vezes. Toque em tentar de novo."
         } else {
-            PonteWeb.compartilhada.recarregouAposCrash = true
+            ponte.recarregouAposCrash.insert(chave)
             webView.reload()
         }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        PonteWeb.compartilhada.recarregouAposCrash = false
-        PonteWeb.compartilhada.erroCarga = nil
-        if chave == AbaApp.inicio.rawValue {
-            PonteWeb.compartilhada.preaquecerAbas()
+        guard let ponte else { return }
+        ponte.recarregouAposCrash.remove(chave)
+        if ponte.erroCargaChave == chave {
+            ponte.erroCarga = nil
+            ponte.erroCargaChave = nil
         }
-        PonteWeb.compartilhada.capturarSnapshot(chave)
-        if let rolagem = PonteWeb.compartilhada.rolagemSalva(chave), rolagem > 0 {
+        ponte.terminouRenascimento(chave)
+        if chave == AbaApp.inicio.rawValue {
+            ponte.preaquecerAbas()
+        }
+        ponte.capturarSnapshot(chave)
+        if let rolagem = ponte.consumirRolagemSalva(chave), rolagem > 0 {
             webView.scrollView.setContentOffset(
                 CGPoint(x: 0, y: rolagem), animated: false)
             webView.evaluateJavaScript(

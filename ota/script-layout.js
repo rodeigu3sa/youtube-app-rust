@@ -13,6 +13,10 @@
 (() => {
   'use strict';
   if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
+  // Guarda de dupla injeção: OTA + embutido (ou reinjeção) não
+  // duplicam listeners/intervalos/chrome.
+  if (window.__jaciLayout) return;
+  window.__jaciLayout = true;
   if (location.hostname === 'music.youtube.com') {
     // Music tem chrome próprio: aqui só some upsell Premium e
     // banner "abrir no app" (vazavam no vídeo de 02/01 07:21).
@@ -389,7 +393,7 @@
     chromeMontado = true;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci OTA v16 ✓');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v17 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);
@@ -436,7 +440,7 @@
         <a class="jaci-aba" data-jaci-aba="voce" href="${ROTAS.voce}" aria-label="Você"><span id="jaci-avatar">${icone.pessoa}</span><span class="jaci-rotulo">Você</span></a>`);
       document.body.appendChild(barra);
       const srcSalvo = avatarSalvo();
-      if (srcSalvo && logadoConhecido() !== false) {
+      if (srcSalvo && logadoConhecido() === true) { // avatar só com login confirmado
         const img = el('img', 'jaci-avatar');
         img.className = 'jaci-avatar'; img.alt = '';
         img.addEventListener('error', limparAvatar, { once: true });
@@ -590,7 +594,7 @@
     if (logado === false) limparAvatar();
 
     // avatar real da conta, colhido do topo nativo (escondido) ou da página "Você"
-    const imgConta = logado === false ? null : document.querySelector(
+    const imgConta = logado !== true ? null : document.querySelector(
       'ytm-pivot-bar-renderer img, ytm-mobile-topbar-renderer img, .topbar-menu-button-avatar-button img, ytm-account-header img, .account-header img, ytm-profile-icon img');
     const src = imgConta && (imgConta.currentSrc || imgConta.src);
     if (src && avatarValido(src)) {
@@ -604,7 +608,7 @@
       } else if (atual && atual.src !== src) atual.src = src;
     }
     const ent = document.querySelector('.jaci-entrar');
-    if (ent) ent.style.display = (logado === true || (logado === null && avatarSalvo())) ? 'none' : '';
+    if (ent) ent.style.display = logado === true ? 'none' : '';
 
     // badge de notificações real, quando a web expõe a contagem;
     // sem contagem, badge velho some em vez de mentir.
@@ -684,8 +688,15 @@
       const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
       if (!a) return;
       let u; try { u = new URL(a.href); } catch { return; }
-      if (!/(^|\.)youtube\.com$/.test(u.hostname) || u.hostname === 'music.youtube.com') return;
-      if (/^\/watch(\/|$)/.test(u.pathname) && ponte('jaciVideo')) {
+      if (!/(^|\.)youtube\.com$/.test(u.hostname)) return;
+      // Music/Você vão pra aba própria, nunca navegam a aba atual.
+      if ((u.hostname === 'music.youtube.com' ||
+           /^\/feed\/(you|library|history)(\/|$)/.test(u.pathname)) && ponte('jaciAba')) {
+        e.preventDefault(); e.stopPropagation();
+        ponte('jaciAba').postMessage(u.href);
+      } else if (u.hostname === 'music.youtube.com') {
+        return;
+      } else if (/^\/watch(\/|$)/.test(u.pathname) && ponte('jaciVideo')) {
         e.preventDefault(); e.stopPropagation();
         ponte('jaciVideo').postMessage(u.href);
       } else if (/^\/shorts\/.+/.test(u.pathname) && ponte('jaciShorts')) {
@@ -693,28 +704,49 @@
         ponte('jaciShorts').postMessage(u.href);
       }
     }, true);
-    // Deslizar o vídeo pra baixo (topo da página) minimiza, igual
-    // ao oficial; horizontal (scrub) e rolagem normal não disparam.
-    let toqueY = null, toqueX = null;
+    // Deslizar o vídeo pra baixo (topo da página) segue o dedo:
+    // a casca recebe dy contínuo (offset nativo), limiar minimiza,
+    // soltar antes/cancelar volta animado. Horizontal (scrub) e
+    // rolagem normal não disparam.
+    let toqueY = null, toqueX = null, arrastando = false, ultimoDy = 0;
     document.addEventListener('touchstart', (e) => {
       const t = e.touches && e.touches[0];
       toqueY = t ? t.clientY : null; toqueX = t ? t.clientX : null;
+      arrastando = false; ultimoDy = 0;
     }, { passive: true });
     document.addEventListener('touchmove', (e) => {
       if (toqueY === null || rotaAtual() !== 'assistir' || window.scrollY > 5) return;
       const t = e.touches && e.touches[0]; if (!t) return;
       const dy = t.clientY - toqueY, dx = t.clientX - toqueX;
-      if (dy > 90 && dy > Math.abs(dx) * 2 && ponte('jaciMinimizar')) {
-        toqueY = null;
-        ponte('jaciMinimizar').postMessage('deslizar');
+      if (dy > 8 && dy > Math.abs(dx) * 1.5 && ponte('jaciArrastar')) {
+        arrastando = true; ultimoDy = dy;
+        ponte('jaciArrastar').postMessage({ dy: dy, fim: false });
       }
     }, { passive: true });
-    document.addEventListener('touchend', () => { toqueY = null; }, { passive: true });
+    const fimArrasto = (cancelado) => {
+      if (arrastando && ponte('jaciArrastar')) {
+        ponte('jaciArrastar').postMessage(
+          { dy: ultimoDy, fim: true, cancelado: !!cancelado });
+      }
+      toqueY = null; arrastando = false; ultimoDy = 0;
+    };
+    document.addEventListener('touchend', () => fimArrasto(false), { passive: true });
+    document.addEventListener('touchcancel', () => fimArrasto(true), { passive: true });
     // Casca liga/desliga o modo mini (CSS acima preenche o cartão).
+    // Expandir restaura o scroll de onde estava, não o topo.
+    let scrollAntesMini = 0;
     window.__jaciMini = (ligar) => {
-      if (ligar) document.documentElement.dataset.jaciMini = '1';
-      else delete document.documentElement.dataset.jaciMini;
-      window.scrollTo(0, 0);
+      if (ligar) {
+        if (document.documentElement.dataset.jaciMini !== '1') {
+          scrollAntesMini = window.scrollY;
+        }
+        document.documentElement.dataset.jaciMini = '1';
+        window.scrollTo(0, 0);
+      } else {
+        delete document.documentElement.dataset.jaciMini;
+        if (scrollAntesMini > 0) window.scrollTo(0, scrollAntesMini);
+        scrollAntesMini = 0;
+      }
     };
   }
 
