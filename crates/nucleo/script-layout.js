@@ -25,7 +25,7 @@
     barraFlutuante: true,       // pill de vidro: Início · Shorts · + · você
     cabecalhoApp: true,         // logo + mensagens + notificações + busca
     linhaDeFeeds: true,         // Início · Inscrições · Música · Ao vivo · Podcasts · Mais
-    seloDeTeste: false,          // mostra "Jaci ✓" por 2,5 s ao carregar, pra confirmar que rodou
+    seloDeTeste: true,          // mostra "Jaci ✓" por 2,5 s ao carregar, pra confirmar que rodou
   };
 
   // Rodando numa aba do Safari (não em web app): a barra do Safari ocupa o rodapé,
@@ -91,7 +91,7 @@
   /* some o chrome nativo da web; quem desenha é este script */
   ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, ytm-header, #header{ display:none!important; }
   [has-pivot-bar="true"] ytm-app{ padding-bottom:0!important; }
-  ytm-app{ padding-top:calc(var(--jaci-topo) + var(--jaci-cabecalho))!important; padding-bottom:calc(96px + var(--jaci-base))!important; }
+  ytm-app{ padding-top:calc(var(--jaci-topo) + 96px)!important; padding-bottom:calc(96px + var(--jaci-base))!important; }
   html[data-jaci-rota="assistir"] ytm-app{ padding-top:var(--jaci-topo)!important; padding-bottom:24px!important; }
   html[data-jaci-rota="shorts"] ytm-app{ padding-top:0!important; padding-bottom:0!important; background:#000!important; }
   html[data-jaci-rota="shorts"] body{ background:#000!important; }
@@ -105,7 +105,7 @@
     font-family:-apple-system,"SF Pro Text",Roboto,system-ui,sans-serif; color:var(--jaci-texto);
     box-sizing:border-box; user-select:none; -webkit-user-select:none;
   }
-  html[data-jaci-rota="assistir"] #jaci-cabecalho,
+  #jaci-cabecalho,#jaci-barra{display:none!important} html[data-jaci-rota="assistir"] #jaci-cabecalho,
   html[data-jaci-rota="shorts"] #jaci-cabecalho{ display:none!important; }
   #jaci-logo{ display:flex; align-items:center; gap:5px; text-decoration:none; color:inherit; margin-right:auto; }
   #jaci-logo .jaci-play{ width:30px; height:21px; border-radius:5px; background:#ff0033; display:grid; place-items:center; flex:none; }
@@ -283,7 +283,7 @@
     if (!document.body || document.getElementById('jaci-barra')) return;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci ✓ script rodando');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v7 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);

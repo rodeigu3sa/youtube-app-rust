@@ -9,7 +9,7 @@
   if (window.__jaciPlayer) return;
   window.__jaciPlayer = true;
 
-  var CAMPOS_ANUNCIO = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
+  var CAMPOS_ANUNCIO = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams','muteOnStart','adInfo','adsControlFlowOpportunityType'];
 
   function limpar(obj) {
     if (!obj || typeof obj !== 'object') return obj;

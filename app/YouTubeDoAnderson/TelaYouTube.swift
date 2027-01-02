@@ -61,9 +61,10 @@ struct TelaYouTube: UIViewRepresentable {
                 data: Data(bytes: ponteiro, count: tamanhoRegras), encoding: .utf8) ?? "[]"
             jaci_liberar_texto(ponteiro, tamanhoRegras)
             WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "jaci-bloqueio", encodedContentRuleList: json
+                forIdentifier: "jaci-bloqueio-v7", encodedContentRuleList: json
             ) { lista, _ in
                 if let lista { web.configuration.userContentController.add(lista) }
+                if web.url == nil, let u = URL(string: String(cString: jaci_url_inicial())) { web.load(URLRequest(url: u)) }
             }
         }
         web.customUserAgent = String(cString: jaci_user_agent())
@@ -75,8 +76,8 @@ struct TelaYouTube: UIViewRepresentable {
         web.backgroundColor = .white
 
         PonteWeb.compartilhada.web = web
-        if let url = URL(string: String(cString: jaci_url_inicial())) {
-            web.load(URLRequest(url: url))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            if web.url == nil, let url = URL(string: String(cString: jaci_url_inicial())) { web.load(URLRequest(url: url)) }
         }
         return web
     }

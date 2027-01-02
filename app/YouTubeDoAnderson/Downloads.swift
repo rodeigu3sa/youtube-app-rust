@@ -47,13 +47,28 @@ final class GerenciadorDownloads: ObservableObject {
             jaci_liberar_texto(ponteiro, tamanho)
             self.opcoes = (try? JSONDecoder().decode([OpcaoDownload].self, from: json)) ?? []
             if self.opcoes.isEmpty {
-                self.aviso = "Este vídeo não expôs URL direta de download."
+                self.tentarInnerTube(da: web)
             } else {
                 self.mostrandoFolha = true
             }
         }
     }
 
+    func tentarInnerTube(da web: WKWebView) {
+        guard let url = web.url, let id = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="v"})?.value else { aviso="Download indisponível: abra o vídeo e tente de novo."; return }
+        var req = URLRequest(url: URL(string:"https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!)
+        req.httpMethod="POST"; req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        req.setValue("com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",forHTTPHeaderField:"User-Agent")
+        req.httpBody = try? JSONSerialization.data(withJSONObject:["context":["client":["clientName":"ANDROID_VR","clientVersion":"1.60.19","androidSdkVersion":32,"deviceMake":"Oculus","deviceModel":"Quest 3","hl":"pt","gl":"BR"]],"videoId":id,"playbackContext":["contentPlaybackContext":["html5Preference":"HTML5_PREF_WANTS"]],"racyCheckOk":true,"contentCheckOk":true])
+        URLSession.shared.dataTask(with:req){ [weak self] dados,_,_ in
+            guard let self, let dados, let texto=String(data:dados,encoding:.utf8) else { Task{@MainActor in self?.aviso="Download bloqueado pelo YouTube (SABR/cipher)."}; return }
+            var tam=0
+            guard let ptr=jaci_download_opcoes(texto,&tam),tam>0 else { Task{@MainActor in self.aviso="Download bloqueado pelo YouTube (SABR/cipher)."}; return }
+            let json=Data(bytes:ptr,count:tam); jaci_liberar_texto(ptr,tam)
+            let ops=(try? JSONDecoder().decode([OpcaoDownload].self,from:json)) ?? []
+            Task{@MainActor in if ops.isEmpty{self.aviso="Download bloqueado pelo YouTube (SABR/cipher/PO token). Sem URL direta."}else{self.opcoes=ops;self.mostrandoFolha=true}}
+        }.resume()
+    }
     func baixar(_ opcao: OpcaoDownload, titulo: String) {
         mostrandoFolha = false
         guard let url = URL(string: opcao.url), url.scheme == "https",
