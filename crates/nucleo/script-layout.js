@@ -109,7 +109,7 @@
     font-family:-apple-system,"SF Pro Text",Roboto,system-ui,sans-serif; color:var(--jaci-texto);
     box-sizing:border-box; user-select:none; -webkit-user-select:none;
   }
-  #jaci-cabecalho,#jaci-barra{display:none!important} html[data-jaci-rota="assistir"] #jaci-cabecalho,
+  ${window.__jaciApp ? "#jaci-cabecalho,#jaci-barra{display:none!important}" : ""} html[data-jaci-rota="assistir"] #jaci-cabecalho,
   html[data-jaci-rota="shorts"] #jaci-cabecalho{ display:none!important; }
   #jaci-logo{ display:flex; align-items:center; gap:5px; text-decoration:none; color:inherit; margin-right:auto; }
   #jaci-logo .jaci-play{ width:30px; height:21px; border-radius:5px; background:#ff0033; display:grid; place-items:center; flex:none; }
@@ -134,7 +134,7 @@
   #jaci-feeds a.jaci-ativo{ background:var(--jaci-selecionado); padding:0 14px; margin:0 -12px; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.05); }
   html:not([data-jaci-rota="inicio"]):not([data-jaci-rota="inscricoes"]):not([data-jaci-rota="podcasts"]) #jaci-feeds{ display:none!important; }
   ${window.__jaciApp ? '' : `html[data-jaci-rota="inicio"] ytm-app, html[data-jaci-rota="inscricoes"] ytm-app, html[data-jaci-rota="podcasts"] ytm-app{
-    padding-top:calc(var(--jaci-topo) + 52px)!important; }`} #jaci-feeds{display:none!important}
+    padding-top:calc(var(--jaci-topo) + 52px)!important; }`} ${window.__jaciApp ? '#jaci-feeds{display:none!important}' : ''}
   /* chips nativos de tópico somem onde a linha de feeds assume; no assistir, viram pill do app */
   html[data-jaci-rota="inicio"] ytm-feed-filter-chip-bar-renderer,
   html[data-jaci-rota="inscricoes"] ytm-feed-filter-chip-bar-renderer{ display:none!important; }

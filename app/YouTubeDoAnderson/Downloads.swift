@@ -34,7 +34,8 @@ struct OpcaoDownload: Decodable, Identifiable {
 /// Texto do núcleo Rust (copia e libera na fronteira).
 func textoDoNucleo(_ gerar: (UnsafeMutablePointer<Int>) -> UnsafeMutablePointer<UInt8>?) -> String {
     var tamanho = 0
-    guard let ponteiro = gerar(&tamanho), tamanho > 0 else { return "" }
+    guard let ponteiro = gerar(&tamanho) else { return "" }
+    guard tamanho > 0 else { jaci_liberar_texto(ponteiro, tamanho); return "" }
     let texto = String(data: Data(bytes: ponteiro, count: tamanho), encoding: .utf8) ?? ""
     jaci_liberar_texto(ponteiro, tamanho)
     return texto
@@ -50,6 +51,8 @@ final class GerenciadorDownloads: ObservableObject {
     @Published var aviso: String?
     private var observacoes: [NSKeyValueObservation] = []
     private var ultimoMotivo = ""
+    private var buscandoOpcoes = false
+    private var geracaoProgresso = 0
     var ocupado: Bool { progresso != nil }
 
     private static func urlConfiavel(_ texto: String) -> URL? {
@@ -79,7 +82,8 @@ final class GerenciadorDownloads: ObservableObject {
     }
 
     func pedirOpcoes(da web: WKWebView) {
-        guard !ocupado else { aviso = "Já tem um download em andamento."; return }
+        guard !ocupado, !buscandoOpcoes else { aviso = "Já tem um download em andamento."; return }
+        buscandoOpcoes = true
         arquivoPronto = nil
         // Título + resposta conferidos contra o vídeo da URL (B20):
         // resposta de outro vídeo (transição SPA) é descartada.
@@ -88,14 +92,15 @@ final class GerenciadorDownloads: ObservableObject {
         const idUrl=new URLSearchParams(location.search).get('v')||
           (location.pathname.match(/^\\/shorts\\/([^/?#]+)/)||[])[1]||'';
         const idResp=(r.videoDetails&&r.videoDetails.videoId)||'';
-        return JSON.stringify({titulo:document.title.replace(/ - YouTube$/,''),
+        const chave=(window.ytcfg&&(ytcfg.get?ytcfg.get('INNERTUBE_API_KEY'):(ytcfg.data_&&ytcfg.data_.INNERTUBE_API_KEY)))||'';
+        return JSON.stringify({chave:chave,titulo:document.title.replace(/ - YouTube$/,''),
           confere:!idResp||!idUrl||idResp===idUrl,resposta:r});})()
         """
         web.evaluateJavaScript(js) { [weak self] resultado, _ in
             guard let self, let texto = resultado as? String,
                   let dados = texto.data(using: .utf8),
                   let pacote = try? JSONSerialization.jsonObject(with: dados) as? [String: Any]
-            else { self?.aviso = "Não consegui ler o vídeo atual. Tente de novo."; return }
+            else { self?.buscandoOpcoes = false; self?.aviso = "Não consegui ler o vídeo atual. Tente de novo."; return }
             if let titulo = pacote["titulo"] as? String, !titulo.isEmpty {
                 self.tituloAtual = titulo
             }
@@ -108,41 +113,41 @@ final class GerenciadorDownloads: ObservableObject {
             self.opcoes = (try? JSONDecoder().decode(
                 [OpcaoDownload].self, from: Data(json.utf8))) ?? []
             if self.opcoes.isEmpty {
-                self.tentarInnerTube(da: web)
+                self.tentarInnerTube(da: web, chave: pacote["chave"] as? String ?? "")
             } else {
+                self.buscandoOpcoes = false
                 self.mostrandoFolha = true
             }
         }
     }
 
-    func tentarInnerTube(da web: WKWebView) {
+    func tentarInnerTube(da web: WKWebView, chave: String = "") {
         let caminho = web.url?.path ?? ""
         let id = URLComponents(url: web.url ?? URL(string: "https://m.youtube.com")!,
                                resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "v" })?.value
             ?? (caminho.hasPrefix("/shorts/") ? String(caminho.dropFirst(8)) : nil)
         guard let id, !id.isEmpty else {
+            buscandoOpcoes = false
             aviso = "Download indisponível: abra o vídeo e tente de novo."
             return
         }
-        // Cadeia sem cipher/PO primeiro (fontes 02/01/2027):
-        // visionos → web_embedded → android_vr → demais.
+        // Cadeia sem cipher/PO (fontes novas 02/01/2027): VISIONOS
+        // 1.02/RealityDevice17,1 lidera (yt-dlp/pytube); versão 1.0
+        // antiga serve poucos formatos. IOS/TV/ANDROID saíram da
+        // cadeia (SABR-only ou 403 sem PO); ANDROID_VR por último.
         let clientes: [[String: Any]] = [
-            ["clientName": "VISION_OS", "clientVersion": "1.0", "deviceMake": "Apple",
-             "deviceModel": "RealityDevice14,1", "hl": "pt", "gl": "BR"],
+            ["clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple",
+             "deviceModel": "RealityDevice17,1", "osName": "visionOS",
+             "osVersion": "26.5.23O471", "hl": "pt", "gl": "BR"],
             ["clientName": "WEB_EMBEDDED_PLAYER", "clientVersion": "1.20240101.00.00",
              "hl": "pt", "gl": "BR"],
-            ["clientName": "ANDROID_VR", "clientVersion": "1.60.19", "androidSdkVersion": 32,
-             "deviceMake": "Oculus", "deviceModel": "Quest 3", "hl": "pt", "gl": "BR"],
-            ["clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "clientVersion": "2.0",
-             "hl": "pt", "gl": "BR"],
-            ["clientName": "IOS", "clientVersion": "19.45.4", "deviceMake": "Apple",
-             "deviceModel": "iPhone16,2", "hl": "pt", "gl": "BR"],
-            ["clientName": "ANDROID", "clientVersion": "19.09.37", "androidSdkVersion": 30,
-             "hl": "pt", "gl": "BR"]]
+            ["clientName": "ANDROID_VR", "clientVersion": "1.65.10", "androidSdkVersion": 32,
+             "deviceMake": "Oculus", "deviceModel": "Quest 3", "hl": "pt", "gl": "BR"]]
         func tentar(_ i: Int) {
             if i >= clientes.count {
                 Task { @MainActor in
+                    self.buscandoOpcoes = false
                     let motivo = self.ultimoMotivo.isEmpty ? "sem URL direta" : self.ultimoMotivo
                     self.aviso = "Download bloqueado neste vídeo: \(motivo). "
                         + "A rota de download não usa seu login do app, então vídeo "
@@ -150,10 +155,28 @@ final class GerenciadorDownloads: ObservableObject {
                 }
                 return
             }
-            var req = URLRequest(url: URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!)
+            let sufixoChave = chave.isEmpty ? "" : "&key=" + chave
+            var req = URLRequest(url: URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false" + sufixoChave)!)
             req.httpMethod = "POST"
             req.timeoutInterval = 15 // B19: sem esperar pra sempre
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            // Headers concordando com o cliente declarado: identidade
+            // contraditória recebe resposta pior (fontes 02/01/2027).
+            // X-YouTube-Client-Name é o ID numérico (VISIONOS=101,
+            // ANDROID_VR=28 nas fontes), não o nome do cliente.
+            let idsCliente = ["VISIONOS": "101", "ANDROID_VR": "28"]
+            if let nome = clientes[i]["clientName"] as? String,
+               let versao = clientes[i]["clientVersion"] as? String {
+                if let idCliente = idsCliente[nome] {
+                    req.setValue(idCliente, forHTTPHeaderField: "X-YouTube-Client-Name")
+                }
+                req.setValue(versao, forHTTPHeaderField: "X-YouTube-Client-Version")
+            }
+            req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+            if i == 0 {
+                req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                             forHTTPHeaderField: "User-Agent")
+            }
             req.httpBody = try? JSONSerialization.data(withJSONObject: [
                 "context": ["client": clientes[i]], "videoId": id,
                 "playbackContext": ["contentPlaybackContext": ["html5Preference": "HTML5_PREF_WANTS"]],
@@ -171,7 +194,7 @@ final class GerenciadorDownloads: ObservableObject {
                     let ops = (try? JSONDecoder().decode(
                         [OpcaoDownload].self, from: Data(json.utf8))) ?? []
                     if ops.isEmpty { tentar(i + 1) }
-                    else { self.opcoes = ops; self.mostrandoFolha = true }
+                    else { self.buscandoOpcoes = false; self.opcoes = ops; self.mostrandoFolha = true }
                 }
             }.resume()
         }
@@ -213,6 +236,7 @@ final class GerenciadorDownloads: ObservableObject {
             aviso = "URL de download não confiável."
             return
         }
+        geracaoProgresso += 1; let geracao = geracaoProgresso
         progresso = 0
         arquivoPronto = nil
         // Progresso real combinado: vídeo 0–45%, áudio 0–45%, mux 90–100%.
@@ -222,17 +246,23 @@ final class GerenciadorDownloads: ObservableObject {
             do {
                 async let arquivoVideo = baixarArquivo(uv) { f in
                     Task { @MainActor in
+                        guard geracao == self.geracaoProgresso, self.progresso != nil else { return }
                         fracoes.video = f
                         self.progresso = (fracoes.video + fracoes.audio) * 0.45
                     }
                 }
                 async let arquivoAudio = baixarArquivo(ua) { f in
                     Task { @MainActor in
+                        guard geracao == self.geracaoProgresso, self.progresso != nil else { return }
                         fracoes.audio = f
                         self.progresso = (fracoes.video + fracoes.audio) * 0.45
                     }
                 }
                 let (fv, fa) = try await (arquivoVideo, arquivoAudio)
+                defer {
+                    try? FileManager.default.removeItem(at: fv)
+                    try? FileManager.default.removeItem(at: fa)
+                }
                 let comp = AVMutableComposition()
                 let av = AVURLAsset(url: fv)
                 let aa = AVURLAsset(url: fa)
@@ -281,11 +311,11 @@ final class GerenciadorDownloads: ObservableObject {
                 let destino = Self.destinoLivre(
                     nomeBase: nomeBase(titulo: titulo, soAudio: false), extensao: "mp4")
                 try FileManager.default.moveItem(at: temporario, to: destino)
-                progresso = nil
+                geracaoProgresso += 1; progresso = nil
                 observacoes.removeAll()
                 arquivoPronto = destino
             } catch {
-                progresso = nil
+                geracaoProgresso += 1; progresso = nil
                 observacoes.removeAll()
                 aviso = "Download adaptativo falhou: \(error.localizedDescription)"
             }
@@ -303,22 +333,23 @@ final class GerenciadorDownloads: ObservableObject {
             aviso = "URL de download não confiável."
             return
         }
+        geracaoProgresso += 1; let geracao = geracaoProgresso
         progresso = 0
         arquivoPronto = nil
         Task {
             do {
                 let temporario = try await baixarArquivo(url) { f in
-                    Task { @MainActor in self.progresso = f }
+                    Task { @MainActor in if geracao == self.geracaoProgresso, self.progresso != nil { self.progresso = f } }
                 }
                 let destino = Self.destinoLivre(
                     nomeBase: nomeBase(titulo: titulo, soAudio: opcao.soAudio),
                     extensao: opcao.extensaoFinal)
                 try FileManager.default.moveItem(at: temporario, to: destino)
-                progresso = nil
+                geracaoProgresso += 1; progresso = nil
                 observacoes.removeAll()
                 arquivoPronto = destino
             } catch {
-                progresso = nil
+                geracaoProgresso += 1; progresso = nil
                 observacoes.removeAll()
                 aviso = "Download falhou: \(error.localizedDescription)"
             }

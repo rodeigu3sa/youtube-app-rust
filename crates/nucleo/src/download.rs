@@ -19,6 +19,7 @@ pub struct OpcaoDownload {
     pub url: String,
     pub mime: String,
     pub altura: i64,
+    pub largura: i64,
     pub fps: i64,
     pub bitrate: i64,
     pub so_audio: bool,
@@ -106,7 +107,7 @@ fn opcao_de(formato: &Value, adaptativo: bool) -> Option<OpcaoDownload> {
     }
     let altura = numero(formato, "height");
     let fps = numero(formato, "fps");
-    let bitrate = numero(formato, "averageBitrate");
+    let bitrate = numero(formato, "averageBitrate").max(numero(formato, "bitrate"));
     let qualidade = texto(formato, "qualityLabel");
     let rotulo = if so_audio {
         let kbps = bitrate / 1000;
@@ -130,6 +131,7 @@ fn opcao_de(formato: &Value, adaptativo: bool) -> Option<OpcaoDownload> {
         url,
         mime,
         altura,
+        largura: numero(formato, "width"),
         fps,
         bitrate,
         so_audio,
@@ -157,14 +159,24 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
             lista.iter().filter_map(|f| opcao_de(f, true)).collect();
         // Melhor áudio por bitrate (tamanho desempata; sem os dois,
         // o primeiro — nunca o último por acidente do max_by_key).
+        // Fold first-wins: max_by_key devolveria o ÚLTIMO entre iguais.
         let melhor_audio = adaptativos
             .iter()
             .filter(|o| o.so_audio)
-            .max_by_key(|o| (o.bitrate, o.tamanho_bytes))
+            .fold(None::<&OpcaoDownload>, |melhor, o| match melhor {
+                Some(m) if (m.bitrate, m.tamanho_bytes) >= (o.bitrate, o.tamanho_bytes) => Some(m),
+                _ => Some(o),
+            })
             .cloned();
         for mut video in adaptativos
             .iter()
-            .filter(|o| !o.so_audio && o.altura > 0 && o.altura <= 1080)
+            .filter(|o| {
+                !o.so_audio
+                    && o.altura > 0
+                    && o.altura
+                        .min(if o.largura > 0 { o.largura } else { o.altura })
+                        <= 1080
+            })
             .cloned()
         {
             if let Some(audio) = &melhor_audio {

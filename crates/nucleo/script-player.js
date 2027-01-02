@@ -89,7 +89,7 @@
     var abrirOriginal = proto.open;
     proto.open = function (metodo, url) {
       this.__jaciUrl = String(url || '');
-      this.__jaciLimpo = null;
+      this.__jaciLimpo = null; this.__jaciLimpoObj = false;
       return abrirOriginal.apply(this, arguments);
     };
     var descTexto = Object.getOwnPropertyDescriptor(proto, 'responseText');
@@ -146,7 +146,7 @@
              Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
     }
     videos.sort(function (a, b) {
-      return ((!a.paused) - (!b.paused)) || (area(b) - area(a));
+      return ((!b.paused) - (!a.paused)) || (area(b) - area(a));
     });
     return videos[0];
   }
@@ -161,6 +161,7 @@
 
   var mudoAntes = null; // {video, muted} — restaura no MESMO elemento (B51)
   var qualidadePendente = null; // {vid, alvo} aguardando confirmação (B35)
+  var qualidadeTentativas = {}; // teto por vídeo: não briga com rede/usuário
 
   function cuidarQualidade() {
     try {
@@ -192,6 +193,8 @@
         : (conexao.effectiveType === '3g' ? ['hd720', 'large'] : ['hd1080', 'hd720', 'large']);
       var alvo = tetos.find(function (q) { return niveis.indexOf(q) >= 0; });
       if (!alvo) return;
+      qualidadeTentativas[vid] = (qualidadeTentativas[vid] || 0) + 1;
+      if (qualidadeTentativas[vid] > 5) { window.__jaciQualidade = vid + alvo; return; }
       diag.qualidadeAlvo = alvo;
       if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange('large', alvo);
       if (mp.setPlaybackQuality) mp.setPlaybackQuality(alvo);
@@ -298,7 +301,8 @@
     setInterval(function () {
       if (document.hidden) return;
       var v = idVideoAtual();
-      if (v && v !== atual) { atual = v; segmentos = []; buscar(v); }
+      if (!v) { atual = null; segmentos = []; return; }
+      if (v !== atual) { atual = v; segmentos = []; buscar(v); }
       if (!segmentos.length) return;
       if (document.querySelector('.ad-showing, .ad-interrupting')) return;
       var vid = videoPrincipal();
@@ -328,12 +332,15 @@
       pos[rota] = window.scrollY; // posição da origem, antes da troca
       navegando = true;
     });
+    var restoreCancelado = false;
+    ['touchstart','wheel'].forEach(function(e){document.addEventListener(e,function(){restoreCancelado=true;},{passive:true});});
     function restaurar() {
+      restoreCancelado = false;
       var y = pos[rota];
       if (typeof y !== 'number') return;
       [300, 700, 1200].forEach(function (espera) {
         setTimeout(function () {
-          if (location.pathname + location.search === rota &&
+          if (!restoreCancelado && location.pathname + location.search === rota &&
               document.documentElement.scrollHeight >= y) {
             window.scrollTo(0, y);
           }

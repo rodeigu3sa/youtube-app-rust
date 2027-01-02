@@ -19,6 +19,8 @@ struct YouTubeDoAndersonApp: App {
     @State private var ultimoPip = "não testado"
     @State private var tique = 0
     @State private var semRespostaLoginDesde: Date? = nil
+    @State private var geracaoLogin = 0
+    @State private var hostLoginAnterior = ""
     @State private var verificouOTA = false
     private let relogio = Timer.publish(every: 0.8, on: .main, in: .common).autoconnect()
 
@@ -68,8 +70,16 @@ struct YouTubeDoAndersonApp: App {
             try {
               if (v.webkitSupportsPresentationMode &&
                   v.webkitSupportsPresentationMode('picture-in-picture')) {
-                v.webkitSetPresentationMode('picture-in-picture');
-                if (v.webkitPresentationMode === 'picture-in-picture') return 'pip-webkit';
+                // Transição é assíncrona: aguarda o evento (timeout 800ms)
+                // em vez de ler o modo no mesmo tick e abrir mini junto.
+                const entrou = await new Promise(res => {
+                  const fim = ok => { v.removeEventListener('webkitpresentationmodechanged', ouve); res(ok); };
+                  const ouve = () => { if (v.webkitPresentationMode === 'picture-in-picture') fim(true); };
+                  v.addEventListener('webkitpresentationmodechanged', ouve);
+                  v.webkitSetPresentationMode('picture-in-picture');
+                  setTimeout(() => fim(v.webkitPresentationMode === 'picture-in-picture'), 800);
+                });
+                if (entrou) return 'pip-webkit';
               }
               if (v.requestPictureInPicture) {
                 await v.requestPictureInPicture();
@@ -319,9 +329,14 @@ struct YouTubeDoAndersonApp: App {
     /// `fakeyoutube.com` não casa. Sem resposta por ~3 s fora de
     /// /watch e fora do login Google, mostra o Entrar.
     func conferirLogin(_ web: WKWebView) {
+        geracaoLogin += 1
+        let geracao = geracaoLogin
+        let host = URL(string: urlAtual)?.host ?? ""
+        if host != hostLoginAnterior { hostLoginAnterior = host; semRespostaLoginDesde = nil }
         web.evaluateJavaScript(
             "(()=>{try{var v=window.ytcfg&&(ytcfg.get?ytcfg.get('LOGGED_IN'):(ytcfg.data_&&ytcfg.data_.LOGGED_IN));return typeof v==='boolean'?v:null}catch(e){return null}})()"
         ) { valor, _ in
+            guard geracao == geracaoLogin else { return }
             if let b = valor as? Bool {
                 if logado != b { logado = b }
                 fonteLogin = "ytcfg.LOGGED_IN"
@@ -329,6 +344,7 @@ struct YouTubeDoAndersonApp: App {
                 return
             }
             web.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                guard geracao == geracaoLogin else { return }
                 let tem = cookies.contains { cookie in
                     let dominio = cookie.domain.hasPrefix(".")
                         ? String(cookie.domain.dropFirst()) : cookie.domain

@@ -25,13 +25,14 @@ fn motor() -> &'static RwLock<Engine> {
 /// Troca os filtros do motor (lista OTA). Lista vazia/ilegível mantém
 /// a atual — OTA ruim nunca desliga o bloqueio.
 pub fn definir_filtros(filtros: &str) {
-    if filtros
-        .trim()
+    // Exige regras de rede parseáveis, não só linhas: lista assinada
+    // mas inválida não troca o motor por um vazio em silêncio.
+    let regras_rede = filtros
         .lines()
-        .filter(|l| !l.trim().is_empty())
-        .count()
-        < 3
-    {
+        .map(str::trim)
+        .filter(|l| l.starts_with("||") && l.ends_with('^') && l.contains('.'))
+        .count();
+    if regras_rede < 3 {
         return;
     }
     if let Ok(mut m) = motor().write() {
@@ -110,7 +111,11 @@ pub fn regras_webkit_de(filtros: &str) -> String {
                 "action": {"type": "block"}
             }));
         } else if let Some((site, seletor)) = linha.split_once("##") {
-            if site.is_empty() || seletor.is_empty() {
+            if site.is_empty()
+                || seletor.is_empty()
+                || seletor.contains(['{', '}', '<', '>'])
+                || !site.contains('.')
+            {
                 continue;
             }
             regras.push(serde_json::json!({

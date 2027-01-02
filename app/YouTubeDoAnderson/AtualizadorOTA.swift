@@ -15,8 +15,8 @@ import UIKit
 /// incompleto/duplicado é recusado (B39), troca atômica por pasta
 /// versionada + ponteiro por último (B40), HTTP checado (B44).
 enum AtualizadorOTA {
-    /// Versão dos scripts embutidos neste binário (= OTA v13).
-    static let versaoEmbutida = 13
+    /// Versão dos scripts embutidos neste binário (= OTA v14).
+    static let versaoEmbutida = 14
     static let permitidos: Set<String> = ["script-layout.js", "script-player.js", "filtros.txt"]
 
     static var pasta: URL {
@@ -63,18 +63,26 @@ enum AtualizadorOTA {
         let anteriorVersao = versaoAnterior()
         let anterior = anteriorVersao >= versaoEmbutida
             ? pasta.appendingPathComponent("v\(anteriorVersao)", isDirectory: true) : nil
-        func arquivo(_ nome: String) -> String? {
-            if let texto = ler(atual.appendingPathComponent(nome), nome: nome) { return texto }
-            // Legado pré-B40 (arquivos soltos na pasta), só se a
-            // versão instalada já é >= embutida.
-            if let texto = ler(pasta.appendingPathComponent(nome), nome: nome) { return texto }
-            if let anterior { return ler(anterior.appendingPathComponent(nome), nome: nome) }
-            return nil
+        // Tudo-ou-nada por pasta: nunca mistura arquivo da versão
+        // atual com anterior/legado (snapshot de verdade, B42).
+        func pacoteCompleto(_ dir: URL) -> Pacote? {
+            guard let layout = ler(dir.appendingPathComponent("script-layout.js"),
+                                   nome: "script-layout.js"),
+                  let player = ler(dir.appendingPathComponent("script-player.js"),
+                                   nome: "script-player.js"),
+                  let filtros = ler(dir.appendingPathComponent("filtros.txt"),
+                                    nome: "filtros.txt")
+            else { return nil }
+            return Pacote(layout: layout, player: player, filtros: filtros, versao: versao)
         }
-        return Pacote(layout: arquivo("script-layout.js"),
-                      player: arquivo("script-player.js"),
-                      filtros: arquivo("filtros.txt"),
-                      versao: versao)
+        if let completo = pacoteCompleto(atual) { return completo }
+        if let anterior, var completo = pacoteCompleto(anterior) {
+            completo.versao = anteriorVersao
+            return completo
+        }
+        // Legado pré-B40 (arquivos soltos), só completo.
+        if let completo = pacoteCompleto(pasta) { return completo }
+        return Pacote(layout: nil, player: nil, filtros: nil, versao: versaoEmbutida)
     }
 
     /// Script salvo pelo OTA, se houver (senão a casca usa o embutido).
@@ -103,15 +111,21 @@ enum AtualizadorOTA {
         var pedido = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         pedido.timeoutInterval = 20
         guard let (dados, resposta) = try? await URLSession.shared.data(for: pedido),
-              (resposta as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+              (resposta as? HTTPURLResponse)?.statusCode == 200,
+              dados.count <= 2_000_000 else { return nil }
         return dados
     }
 
     static func verificar() {
         Task.detached(priority: .background) {
             #if canImport(UIKit)
-            let tarefa = await MainActor.run {
-                UIApplication.shared.beginBackgroundTask(withName: "ota-jaci")
+            let tarefa = await MainActor.run { () -> UIBackgroundTaskIdentifier in
+                var id: UIBackgroundTaskIdentifier = .invalid
+                id = UIApplication.shared.beginBackgroundTask(withName: "ota-jaci") {
+                    // Expiração: encerra em vez de o sistema matar o app.
+                    UIApplication.shared.endBackgroundTask(id)
+                }
+                return id
             }
             defer {
                 Task { @MainActor in UIApplication.shared.endBackgroundTask(tarefa) }
