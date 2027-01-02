@@ -8,6 +8,8 @@ pub const TRANSPARENCIA: f64 = 0.5; // slider iOS 27: 0 claro, 1 tingido
 pub const BORDA_OPACIDADE: f64 = 0.35;
 pub const SOMBRA_RAIO: f64 = 12.0;
 pub const SOMBRA_Y: f64 = 4.0;
+/// Escala da ilha recolhida ao rolar (oficial minimiza a barra).
+pub const ESCALA_RECOLHIDA: f64 = 0.86;
 
 /// Token saneado: NaN/infinito/fora da faixa nunca chega à casca
 /// (Swift desenharia raio/opacidade NaN = ilha sumida — P0 vidro).
@@ -20,6 +22,7 @@ pub fn token(codigo: i32) -> Option<f64> {
         3 => (BORDA_OPACIDADE, 0.0, 1.0, 0.35),
         4 => (SOMBRA_RAIO, 0.0, 100.0, 12.0),
         5 => (SOMBRA_Y, -100.0, 100.0, 4.0),
+        6 => (ESCALA_RECOLHIDA, 0.5, 1.0, 0.86),
         _ => return None,
     };
     Some(valor_seguro(valor, min, max, padrao))
@@ -55,7 +58,7 @@ mod testes {
 
     #[test]
     fn token_nunca_nan() {
-        for codigo in 0..6 {
+        for codigo in 0..7 {
             let v = token(codigo).unwrap();
             assert!(v.is_finite(), "codigo {codigo}");
         }

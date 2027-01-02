@@ -122,6 +122,43 @@ const DOMINIOS_BLOQUEADOS: &[&str] = &[
     "static.doubleclick.net",
 ];
 
+/// Aba viva do app (cache de estado): cada aba tem seu WKWebView
+/// mantido vivo; vídeo abre em overlay separado (player), então a
+/// Home nunca perde scroll/estado ao assistir (pedido 02/01 07:25).
+/// 0 início, 1 shorts, 2 music, 3 você, 4 overlay/outra.
+pub fn aba_de_url(host: &str, caminho: &str) -> i32 {
+    match rota_de_url(host, caminho) {
+        Rota::Shorts => 1,
+        Rota::Music => 2,
+        Rota::Voce => 3,
+        Rota::Assistir => 4,
+        _ => 0,
+    }
+}
+
+/// Linha de chips só na Home (Anderson 07:25 + Hyper): aba início
+/// E rota início — nunca em Shorts/Music/Você, inscrições, busca,
+/// canal ou vídeo.
+pub fn mostrar_chips(aba: i32, rota: i32) -> bool {
+    aba == 0 && rota == 0
+}
+
+/// Ilha recolhe ao rolar pra baixo e volta ao rolar pra cima, como
+/// o app oficial. Regra pura/testável: `delta` é o deslocamento
+/// acumulado desde a última troca; perto do topo sempre expandida.
+pub fn ilha_recolhe(deslocamento: f64, delta_acumulado: f64, recolhida_atual: bool) -> bool {
+    if !deslocamento.is_finite() || !delta_acumulado.is_finite() || deslocamento < 40.0 {
+        return false;
+    }
+    if delta_acumulado > 60.0 {
+        true
+    } else if delta_acumulado < -30.0 {
+        false
+    } else {
+        recolhida_atual
+    }
+}
+
 pub fn deve_bloquear(host: &str) -> bool {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
     DOMINIOS_BLOQUEADOS
@@ -401,11 +438,42 @@ pub extern "C" fn jaci_user_agent() -> *const c_char {
 }
 
 /// Token de vidro por código: 0 raio ilha, 1 altura, 2 transparência,
-/// 3 opacidade borda, 4 raio sombra, 5 sombra Y.
+/// 3 opacidade borda, 4 raio sombra, 5 sombra Y, 6 escala recolhida.
 #[no_mangle]
 pub extern "C" fn jaci_vidro(codigo: i32) -> f64 {
     // Saneado no núcleo: nunca NaN/infinito pra casca (P0 vidro).
     vidro::token(codigo).unwrap_or(0.0)
+}
+
+/// Aba viva de uma URL (0 início, 1 shorts, 2 music, 3 você, 4 player).
+///
+/// # Safety
+/// SAFETY: ponteiros nulos ou strings C válidas terminadas em NUL.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_aba_url(host: *const c_char, caminho: *const c_char) -> i32 {
+    // SAFETY: contrato acima.
+    let (host, caminho) = unsafe { (texto_c(host), texto_c(caminho)) };
+    std::panic::catch_unwind(|| aba_de_url(&host, &caminho)).unwrap_or(0)
+}
+
+/// 1 se a linha de chips aparece (só Home), 0 caso contrário.
+#[no_mangle]
+pub extern "C" fn jaci_mostrar_chips(aba: i32, rota: i32) -> i32 {
+    i32::from(mostrar_chips(aba, rota))
+}
+
+/// 1 se a ilha deve estar recolhida dada a rolagem (regra Rust).
+#[no_mangle]
+pub extern "C" fn jaci_ilha_recolhe(
+    deslocamento: f64,
+    delta_acumulado: f64,
+    recolhida_atual: i32,
+) -> i32 {
+    i32::from(ilha_recolhe(
+        deslocamento,
+        delta_acumulado,
+        recolhida_atual != 0,
+    ))
 }
 
 #[cfg(test)]
@@ -453,6 +521,27 @@ mod testes {
             &ota::URL_OTA_C[..ota::URL_OTA_C.len() - 1],
             ota::URL_OTA.as_bytes()
         );
+    }
+
+    #[test]
+    fn abas_vivas_chips_e_ilha() {
+        assert_eq!(aba_de_url("m.youtube.com", "/"), 0);
+        assert_eq!(aba_de_url("m.youtube.com", "/shorts/abc"), 1);
+        assert_eq!(aba_de_url("music.youtube.com", "/watch"), 2);
+        assert_eq!(aba_de_url("m.youtube.com", "/feed/you"), 3);
+        assert_eq!(aba_de_url("m.youtube.com", "/watch"), 4);
+        assert_eq!(aba_de_url("m.youtube.com", "/results"), 0);
+        // Chips só Home: feed da aba início sim, outras abas nunca.
+        assert!(mostrar_chips(0, 0));
+        assert!(!mostrar_chips(0, 5) && !mostrar_chips(0, 7));
+        assert!(!mostrar_chips(1, 0) && !mostrar_chips(2, 0) && !mostrar_chips(3, 0));
+        assert!(!mostrar_chips(0, 3) && !mostrar_chips(0, 2) && !mostrar_chips(0, 8));
+        // Ilha: topo expande, descer recolhe, subir expande, meio mantém.
+        assert!(!ilha_recolhe(10.0, 500.0, true));
+        assert!(ilha_recolhe(300.0, 61.0, false));
+        assert!(!ilha_recolhe(300.0, -31.0, true));
+        assert!(ilha_recolhe(300.0, 10.0, true));
+        assert!(!ilha_recolhe(f64::NAN, 100.0, true));
     }
 
     #[test]

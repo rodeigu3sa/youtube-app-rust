@@ -12,7 +12,34 @@
 
 (() => {
   'use strict';
-  if (!/(^|\.)youtube\.com$/.test(location.hostname) || location.hostname === 'music.youtube.com') return;
+  if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
+  if (location.hostname === 'music.youtube.com') {
+    // Music tem chrome próprio: aqui só some upsell Premium e
+    // banner "abrir no app" (vazavam no vídeo de 02/01 07:21).
+    const cssMusic = `
+      ytmusic-mealbar-promo-renderer, ytmusic-premium-upsell-renderer,
+      ytmusic-app-promo-renderer, .ytmusic-open-app-banner,
+      ytm-mealbar-promo-renderer, ytm-premium-upsell-renderer,
+      ytm-app-promo-renderer, [class*="open-app"]{ display:none!important; }`;
+    const aplicarMusic = () => {
+      if (!document.getElementById('jaci-music-css')) {
+        const st = document.createElement('style');
+        st.id = 'jaci-music-css'; st.textContent = cssMusic;
+        (document.head || document.documentElement).appendChild(st);
+      }
+      document.querySelectorAll(
+        'tp-yt-paper-dialog, ytmusic-dialog-renderer, ytm-dialog-renderer, .dialog-container'
+      ).forEach((d) => {
+        if (/premium|abrir no app|open in app|obter o app|get the app/i.test(d.textContent || '')) {
+          d.style.setProperty('display', 'none', 'important');
+        }
+      });
+    };
+    aplicarMusic();
+    document.addEventListener('DOMContentLoaded', aplicarMusic, { once: true });
+    setInterval(aplicarMusic, 4000);
+    return;
+  }
 
   /* ================= Opções ================= */
   const OPCOES = {
@@ -228,11 +255,31 @@
     background:var(--jaci-chip)!important; border-radius:12px!important; margin:12px!important; padding:12px!important; }
   .yt-spec-button-shape-next--tonal{ background:var(--jaci-chip)!important; border-radius:18px!important; font-weight:600!important; }
 
+  /* vão branco do assistir (vídeo 07:21): player 16/9 colado no
+     título, sem margem fantasma do contêiner web */
+  html[data-jaci-rota="assistir"] #player-container-id,
+  html[data-jaci-rota="assistir"] .player-container{
+    aspect-ratio:16/9!important; height:auto!important; margin:0!important; padding:0!important; }
+  html[data-jaci-rota="assistir"] #player-container-id video,
+  html[data-jaci-rota="assistir"] .player-container video{
+    width:100%!important; height:100%!important; object-fit:contain!important; }
+  html[data-jaci-rota="assistir"] ytm-watch{ margin-top:0!important; padding-top:0!important; }
+  html[data-jaci-rota="assistir"] ytm-slim-video-information-renderer{ margin-top:0!important; }
+  /* miniplayer: só o vídeo preenche o cartão, resto some */
+  html[data-jaci-mini="1"]{ overflow:hidden!important; }
+  html[data-jaci-mini="1"] #player-container-id,
+  html[data-jaci-mini="1"] .player-container{
+    position:fixed!important; inset:0!important; width:100%!important; height:100%!important;
+    aspect-ratio:auto!important; z-index:2147483000!important; background:#000!important; }
+  html[data-jaci-mini="1"] #player-container-id video,
+  html[data-jaci-mini="1"] .player-container video{
+    width:100%!important; height:100%!important; object-fit:contain!important; }
+
   /* ---------- Shorts: tela cheia, chrome do app por cima ---------- */
   html[data-jaci-rota="shorts"] ytm-shorts-player, html[data-jaci-rota="shorts"] .reel-video-in-sequence{
     height:100dvh!important; background:#000!important; }
-  html[data-jaci-rota="shorts"] .reel-player-overlay-actions{ bottom:calc(${window.__jaciApp ? '96px' : '104px'} + var(--jaci-base))!important; right:6px!important; }
-  html[data-jaci-rota="shorts"] .reel-player-overlay-metadata{ bottom:calc(${window.__jaciApp ? '96px' : '104px'} + var(--jaci-base))!important; left:12px!important; right:76px!important; }
+  html[data-jaci-rota="shorts"] .reel-player-overlay-actions{ bottom:calc(${window.__jaciApp ? '16px' : '104px'} + var(--jaci-base))!important; right:6px!important; }
+  html[data-jaci-rota="shorts"] .reel-player-overlay-metadata{ bottom:calc(${window.__jaciApp ? '16px' : '104px'} + var(--jaci-base))!important; left:12px!important; right:76px!important; }
   html[data-jaci-rota="shorts"] .reel-player-header{ top:calc(var(--jaci-topo) + 6px)!important; }
 
   /* ---------- você / perfil / canal ---------- */
@@ -264,7 +311,9 @@
   ytm-promoted-sparkles-web-renderer, ytm-app-promo-renderer, .ytm-open-app-banner,
   ytm-cta-renderer, [class*="open-app"], iron-overlay-backdrop{ display:none!important; }` : ''}
   ${OPCOES.esconderUpsellPremium ? `
-  ytm-mealbar-promo-renderer, ytd-mealbar-promo-renderer, ytm-premium-upsell-renderer{ display:none!important; }` : ''}
+  ytm-mealbar-promo-renderer, ytd-mealbar-promo-renderer, ytm-premium-upsell-renderer,
+  ytm-promo-renderer, ytm-yt-upsell-renderer, [class*="premium-upsell"],
+  ytm-button-renderer a[href*="/premium"], a[href*="youtube.com/premium"]{ display:none!important; }` : ''}
   ${OPCOES.esconderAnunciosCosmeticos ? `
   ytm-ad-slot-renderer, ytm-promoted-video-renderer, ytm-display-ad-renderer,
   ytm-companion-slot-renderer, ytm-in-feed-ad-layout-renderer, .ad-container{ display:none!important; }` : ''}
@@ -340,7 +389,7 @@
     chromeMontado = true;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci OTA v15 ✓');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v16 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);
@@ -566,9 +615,14 @@
 
     // diálogos de upsell que o CSS não alcança (dependem do texto)
     if (OPCOES.esconderUpsellPremium || OPCOES.esconderBannerApp) {
-      document.querySelectorAll('tp-yt-paper-dialog, ytm-dialog-renderer, .dialog-container').forEach((d) => {
+      document.querySelectorAll(
+        'tp-yt-paper-dialog, ytm-dialog-renderer, .dialog-container, ' +
+        'ytm-mealbar-promo-renderer, ytm-promo-renderer, ytm-rich-section-renderer'
+      ).forEach((d) => {
         const t = d.textContent || '';
-        if (/premium|abrir no app|open in app|obter o app|get the app/i.test(t)) {
+        const ehPrateleira = d.tagName === 'YTM-RICH-SECTION-RENDERER';
+        if (/premium|abrir no app|open in app|obter o app|get the app/i.test(t) &&
+            (!ehPrateleira || /ter acesso premium|experimente o premium|try premium|obtenha agora/i.test(t))) {
           d.style.setProperty('display', 'none', 'important');
         }
       });
@@ -617,6 +671,52 @@
   document.documentElement.dataset.jaciRota = rotaAtual();
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', agendar, { once: true });
   else agendar();
+
+  /* ===== App: vídeo abre em overlay nativo (Home fica atrás) =====
+     Toque em /watch não navega a aba: manda pra casca, que abre o
+     player por cima e minimiza deslizando, sem sair do vídeo nem
+     perder a Home (pedido 02/01 07:25). Só no app e só com a
+     ponte presente; no Safari o comportamento é o de sempre. */
+  const ponte = (nome) => window.__jaciApp && window.webkit &&
+    window.webkit.messageHandlers && window.webkit.messageHandlers[nome];
+  if (window.__jaciApp) {
+    document.addEventListener('click', (e) => {
+      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a) return;
+      let u; try { u = new URL(a.href); } catch { return; }
+      if (!/(^|\.)youtube\.com$/.test(u.hostname) || u.hostname === 'music.youtube.com') return;
+      if (/^\/watch(\/|$)/.test(u.pathname) && ponte('jaciVideo')) {
+        e.preventDefault(); e.stopPropagation();
+        ponte('jaciVideo').postMessage(u.href);
+      } else if (/^\/shorts\/.+/.test(u.pathname) && ponte('jaciShorts')) {
+        e.preventDefault(); e.stopPropagation();
+        ponte('jaciShorts').postMessage(u.href);
+      }
+    }, true);
+    // Deslizar o vídeo pra baixo (topo da página) minimiza, igual
+    // ao oficial; horizontal (scrub) e rolagem normal não disparam.
+    let toqueY = null, toqueX = null;
+    document.addEventListener('touchstart', (e) => {
+      const t = e.touches && e.touches[0];
+      toqueY = t ? t.clientY : null; toqueX = t ? t.clientX : null;
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+      if (toqueY === null || rotaAtual() !== 'assistir' || window.scrollY > 5) return;
+      const t = e.touches && e.touches[0]; if (!t) return;
+      const dy = t.clientY - toqueY, dx = t.clientX - toqueX;
+      if (dy > 90 && dy > Math.abs(dx) * 2 && ponte('jaciMinimizar')) {
+        toqueY = null;
+        ponte('jaciMinimizar').postMessage('deslizar');
+      }
+    }, { passive: true });
+    document.addEventListener('touchend', () => { toqueY = null; }, { passive: true });
+    // Casca liga/desliga o modo mini (CSS acima preenche o cartão).
+    window.__jaciMini = (ligar) => {
+      if (ligar) document.documentElement.dataset.jaciMini = '1';
+      else delete document.documentElement.dataset.jaciMini;
+      window.scrollTo(0, 0);
+    };
+  }
 
   // navegação interna do YouTube (SPA) sem recarregar a página
   document.addEventListener('yt-navigate-finish', () => { concluirTroca(); agendar(true); });

@@ -6,13 +6,17 @@ struct YouTubeDoAndersonApp: App {
     @StateObject private var downloads = GerenciadorDownloads()
     @StateObject private var ponte = PonteWeb.compartilhada
     @State private var urlAtual = ""
+    @State private var urlAbaAtual = ""
+    @State private var chipAtivo = "Início"
+    @State private var arrastoMini = CGSize.zero
+    @State private var deslocamentoPlayer: CGFloat = 0
+    @State private var arrastoMiniBase = CGSize.zero
     @State private var logado: Bool? = nil
     @State private var fonteLogin = "aguardando"
     @State private var mostrandoBusca = false
     @State private var termoBusca = ""
     @State private var inicioCarga = Date()
     @State private var primeiraCarga = true
-    @State private var minimizado = false
     @State private var avisoLogin = false
     @State private var mostrandoDiag = false
     @State private var diagTexto = "coletando…"
@@ -34,8 +38,21 @@ struct YouTubeDoAndersonApp: App {
         guard let url = URL(string: urlAtual) else { return 10 }
         return jaci_rota_url(url.host ?? "", url.path)
     }
-    var emVideo: Bool { codigoRota == 2 }
-    var emShorts: Bool { codigoRota == 1 }
+    var emVideo: Bool { ponte.estadoPlayer != .oculto }
+    var emShorts: Bool { ponte.abaAtiva == .shorts && ponte.estadoPlayer != .expandido }
+    /// Rota da aba ativa (chips só Home — regra Rust).
+    var rotaAbaAtual: Int32 {
+        guard let url = URL(string: urlAbaAtual) else { return 10 }
+        return jaci_rota_url(url.host ?? "", url.path)
+    }
+    var mostrarChips: Bool {
+        jaci_mostrar_chips(ponte.abaAtiva.codigo, rotaAbaAtual) == 1
+            && ponte.estadoPlayer == .oculto
+    }
+    var mostrarTopo: Bool {
+        !emLogin && ponte.estadoPlayer != .expandido
+            && ponte.abaAtiva != .music && ponte.abaAtiva != .shorts
+    }
     /// Login Google: chrome nativo some pra não competir com a
     /// tela de contas (nem fingir que é parte dela).
     var emLogin: Bool {
@@ -86,10 +103,24 @@ struct YouTubeDoAndersonApp: App {
                 set: { mostrandoBusca = $0 })
     }
 
+    /// Navega sem recarregar o mundo: vídeo abre em overlay,
+    /// outra aba só troca o foco (webview viva = cache), mesmo
+    /// site usa o roteador SPA da própria página.
     func ir(_ u: String) {
-        guard let web = PonteWeb.compartilhada.web, let url = URL(string: u) else { return }
-        minimizado = false // desminimiza mesmo na mesma rota (B23)
-        if web.url?.absoluteString == u { return } // SPA: não recarrega mesma rota
+        guard let url = URL(string: u) else { return }
+        let codigoAba = jaci_aba_url(url.host ?? "", url.path)
+        if codigoAba == 4 {
+            ponte.abrirVideo(url)
+            return
+        }
+        let aba = AbaApp.de(codigo: codigoAba) ?? .inicio
+        ponte.trocarAba(aba)
+        let web = ponte.webView(para: aba.rawValue)
+        if web.url?.absoluteString == u {
+            web.evaluateJavaScript(
+                "window.scrollTo({top:0,behavior:'smooth'})", completionHandler: nil)
+            return
+        }
         let mesmoSite = (url.host == "youtube.com" || url.host?.hasSuffix(".youtube.com") == true)
             && url.host != "music.youtube.com"
             && (web.url?.host == "youtube.com" || web.url?.host?.hasSuffix(".youtube.com") == true)
@@ -97,8 +128,6 @@ struct YouTubeDoAndersonApp: App {
         if mesmoSite {
             let js = "(()=>{const a=document.createElement('a');a.href=\(u.debugDescription);a.style.display='none';document.body.appendChild(a);a.click();a.remove();return true})()"
             web.evaluateJavaScript(js) { _, _ in
-                // Não finge sucesso (B29): se o roteador ignorou o
-                // clique sintético, carrega de verdade.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     let destino = url.path + (url.query.map { "?\($0)" } ?? "")
                     let atual = (web.url?.path ?? "")
@@ -111,10 +140,28 @@ struct YouTubeDoAndersonApp: App {
         }
     }
 
+    /// Toque na ilha: troca aba viva; toque na atual volta à raiz
+    /// da aba (ou ao topo se já está nela).
+    func tocarAba(_ aba: AbaApp) {
+        if aba != ponte.abaAtiva {
+            ponte.trocarAba(aba)
+            return
+        }
+        ponte.ilhaRecolhida = false
+        guard let web = ponte.webAbaAtiva,
+              let raiz = URL(string: aba.urlInicial) else { return }
+        if web.url?.path != raiz.path || web.url?.host != raiz.host {
+            ir(aba.urlInicial)
+        } else {
+            web.evaluateJavaScript(
+                "window.scrollTo({top:0,behavior:'smooth'})", completionHandler: nil)
+        }
+    }
+
     /// PiP aguardando a Promise (B21); se rejeitar, fallback mini
     /// rolando até o vídeo antes de encolher (B22).
     func pip() {
-        guard let web = PonteWeb.compartilhada.web else { return }
+        guard let web = PonteWeb.compartilhada.webPlayer else { return }
         geracaoPip += 1
         let geracao = geracaoPip
         Task { @MainActor in
@@ -148,16 +195,10 @@ struct YouTubeDoAndersonApp: App {
             let texto = (resultado as? String) ?? "erro"
             ultimoPip = texto
             if texto.hasPrefix("pip") {
-                // PiP entrou (mesmo tarde, depois de um mini de uma
-                // tentativa anterior): desfaz o mini, nunca os dois.
-                minimizado = false
+                // PiP entrou: player some da tela (nunca PiP + mini).
+                ponte.estadoPlayer = .oculto
             } else if geracao == geracaoPip {
-                // Mini-player mostra o VÍDEO, não o topo/comentários.
-                web.evaluateJavaScript(
-                    "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');"
-                    + "const alvo=document.querySelector('#player-container-id,.player-container')||v;"
-                    + "if(alvo)alvo.scrollIntoView({block:'start'});})()", completionHandler: nil)
-                minimizado = true
+                ponte.minimizarPlayer()
                 // O webkit pode entrar em PiP DEPOIS do timeout do
                 // JS: confere de novo e desfaz o mini se entrou.
                 Task { @MainActor in
@@ -167,7 +208,7 @@ struct YouTubeDoAndersonApp: App {
                         + "return !!((v&&v.webkitPresentationMode==='picture-in-picture')"
                         + "||document.pictureInPictureElement)})()")
                     if (entrou as? Bool) == true {
-                        minimizado = false
+                        ponte.estadoPlayer = .oculto
                         ultimoPip = "pip-tardio"
                     }
                 }
@@ -175,21 +216,19 @@ struct YouTubeDoAndersonApp: App {
         }
     }
 
-    @ViewBuilder func aba(_ t: String, _ i: String, _ u: String) -> some View {
-        Button { ir(u) } label: {
-            VStack(spacing: 1) {
-                Image(systemName: i).font(.system(size: 20))
-                Text(t).font(.system(size: 10, weight: .medium))
-            }.frame(maxWidth: .infinity, minHeight: 44)
-        }
-    }
-
     @ViewBuilder func chip(_ t: String, _ u: String) -> some View {
-        Button { ir(u) } label: {
-            Text(t).foregroundStyle(.primary).font(.subheadline.weight(.medium))
+        let ativo = chipAtivo == t
+        Button {
+            chipAtivo = t
+            ir(u)
+        } label: {
+            Text(t)
+                .foregroundStyle(ativo ? Color.white : Color.primary)
+                .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 14).frame(minHeight: 44)
+                .background(ativo ? Color.black : Color.clear, in: Capsule())
                 .vidroCapsula(raio: 18)
-        }
+        }.buttonStyle(.plain)
     }
 
     @ViewBuilder var linhaChips: some View {
@@ -203,10 +242,122 @@ struct YouTubeDoAndersonApp: App {
         }.padding(.horizontal, 12).frame(minHeight: 44)
     }
 
+    /// Player overlay: expandido cobre as abas (Home viva atrás),
+    /// mini é cartão arrastável no canto; deslizar a barra do
+    /// player (ou o vídeo, via ponte JS) minimiza sem sair.
+    @ViewBuilder func playerOverlay(tamanho: CGSize) -> some View {
+        if ponte.playerCriado, ponte.estadoPlayer != .oculto {
+            let mini = ponte.estadoPlayer == .mini
+            VStack(spacing: 0) {
+                if !mini {
+                    HStack(spacing: 10) {
+                        Capsule().fill(.secondary.opacity(0.5))
+                            .frame(width: 40, height: 5)
+                        Spacer()
+                        Button { ponte.minimizarPlayer() } label: {
+                            Label("Minimizar", systemImage: "chevron.down")
+                                .font(.caption.bold()).frame(minHeight: 44)
+                                .padding(.horizontal, 10).vidroCapsula(raio: 18)
+                        }
+                        Button { pip() } label: {
+                            Label("PiP", systemImage: "pip.enter")
+                                .font(.caption.bold()).frame(minHeight: 44)
+                                .padding(.horizontal, 10).vidroCapsula(raio: 18)
+                        }
+                        Button {
+                            if let web = ponte.webPlayer {
+                                downloads.pedirOpcoes(da: web)
+                            }
+                        } label: {
+                            Label("Download", systemImage: "arrow.down.circle.fill")
+                                .font(.caption.bold()).frame(minHeight: 44)
+                                .padding(.horizontal, 10).vidroCapsula(raio: 18)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 12)
+                            .onChanged { gesto in
+                                deslocamentoPlayer = max(0, gesto.translation.height)
+                            }
+                            .onEnded { gesto in
+                                if gesto.translation.height > 90 {
+                                    ponte.minimizarPlayer()
+                                }
+                                deslocamentoPlayer = 0
+                            }
+                    )
+                }
+                TelaWeb(chave: PonteWeb.chavePlayer)
+                    .frame(
+                        width: mini ? 216 : tamanho.width,
+                        height: mini ? 128 : nil)
+                    .clipped()
+                if mini {
+                    HStack(spacing: 4) {
+                        Button {
+                            ponte.webPlayer?.evaluateJavaScript(
+                                "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');if(v){v.paused?v.play():v.pause()}})()",
+                                completionHandler: nil)
+                        } label: {
+                            Image(systemName: "playpause.fill")
+                                .frame(width: 40, height: 40)
+                        }.accessibilityLabel("Pausar ou continuar")
+                        Spacer()
+                        Button { ponte.expandirPlayer() } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .frame(width: 40, height: 40)
+                        }.accessibilityLabel("Expandir vídeo")
+                        Button { ponte.fecharPlayer() } label: {
+                            Image(systemName: "xmark")
+                                .frame(width: 40, height: 40)
+                        }.accessibilityLabel("Fechar vídeo")
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 6)
+                    .background(.ultraThinMaterial)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 8)
+                            .onChanged { gesto in
+                                arrastoMini = CGSize(
+                                    width: min(0, max(-(tamanho.width - 240),
+                                                      arrastoMiniBase.width
+                                                        + gesto.translation.width)),
+                                    height: min(40, max(-(tamanho.height - 320),
+                                                        arrastoMiniBase.height
+                                                          + gesto.translation.height)))
+                            }
+                            .onEnded { _ in arrastoMiniBase = arrastoMini }
+                    )
+                }
+            }
+            .frame(
+                width: mini ? 216 : tamanho.width,
+                height: mini ? 168 : tamanho.height)
+            .background(Color(.systemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: mini ? 16 : 0))
+            .shadow(radius: mini ? 18 : 0, y: mini ? 6 : 0)
+            .offset(
+                x: mini ? arrastoMini.width : 0,
+                y: mini ? arrastoMini.height : deslocamentoPlayer)
+            .frame(
+                maxWidth: .infinity, maxHeight: .infinity,
+                alignment: mini ? .bottomTrailing : .center)
+            .padding(.trailing, mini ? 12 : 0)
+            .padding(.bottom, mini ? 92 : 0)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
-            VStack(spacing: 0) {
-                if !emVideo && !emShorts && !emLogin {
+            GeometryReader { geo in
+                ZStack(alignment: .bottom) {
+                    VStack(spacing: 0) {
+                        if mostrarTopo {
                     HStack(spacing: 4) {
                         Button { ir("https://m.youtube.com/") } label: {
                             HStack(spacing: 5) {
@@ -248,93 +399,63 @@ struct YouTubeDoAndersonApp: App {
                         Button { mostrandoDiag = true } label: {
                             Image(systemName: "info.circle").frame(width: 44, height: 44)
                         }.accessibilityLabel("Diagnóstico")
-                    }.foregroundStyle(.primary).padding(.horizontal, 12)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        // Chips de vidro num container só (B56): morph
-                        // do iOS 26 em vez de superfícies isoladas.
-                        if #available(iOS 26.0, *), !reduzirTransparencia {
-                            GlassEffectContainer(spacing: 8) { linhaChips }
-                        } else {
-                            linhaChips
+                    }.foregroundStyle(.primary).tint(.primary).padding(.horizontal, 12)
                         }
-                    }.frame(minHeight: 44)
-                }
-                ZStack {
-                    TelaYouTube().frame(height: minimizado ? 240 : nil)
-                    if primeiraCarga {
-                        VStack(alignment: .leading, spacing: 14) {
-                            RoundedRectangle(cornerRadius: 0).fill(.gray.opacity(0.25))
-                                .frame(height: 220)
-                            ForEach(0..<3, id: \.self) { _ in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(.gray.opacity(0.25)).frame(height: 18)
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .fill(.gray.opacity(0.18)).frame(width: 180, height: 14)
-                                }.padding(.horizontal, 16)
+                        if mostrarChips {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                if #available(iOS 26.0, *), !reduzirTransparencia {
+                                    GlassEffectContainer(spacing: 8) { linhaChips }
+                                } else {
+                                    linhaChips
+                                }
+                            }.frame(minHeight: 44)
+                        }
+                        ZStack {
+                            // Abas vivas: trocar de aba só troca o foco,
+                            // estado/scroll ficam (cache, sem skeleton).
+                            ForEach(AbaApp.allCases, id: \.rawValue) { aba in
+                                if ponte.chavesCriadas.contains(aba.rawValue)
+                                    || aba == .inicio {
+                                    TelaWeb(chave: aba.rawValue)
+                                        .opacity(ponte.abaAtiva == aba ? 1 : 0)
+                                        .allowsHitTesting(ponte.abaAtiva == aba)
+                                        .accessibilityHidden(ponte.abaAtiva != aba)
+                                }
                             }
-                            Spacer()
-                        }.background(Color(.systemBackground)).allowsHitTesting(false)
+                            if primeiraCarga {
+                                VStack(alignment: .leading, spacing: 14) {
+                                    RoundedRectangle(cornerRadius: 0).fill(.gray.opacity(0.25))
+                                        .frame(height: 220)
+                                    ForEach(0..<3, id: \.self) { _ in
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            RoundedRectangle(cornerRadius: 6)
+                                                .fill(.gray.opacity(0.25)).frame(height: 18)
+                                            RoundedRectangle(cornerRadius: 6)
+                                                .fill(.gray.opacity(0.18)).frame(width: 180, height: 14)
+                                        }.padding(.horizontal, 16)
+                                    }
+                                    Spacer()
+                                }.background(Color(.systemBackground)).allowsHitTesting(false)
+                            }
+                            if downloads.progresso != nil {
+                                VStack(spacing: 4) {
+                                    ProgressView("Baixando…", value: downloads.progresso ?? 0)
+                                    Button("Cancelar download") { downloads.cancelarDownload() }
+                                        .font(.caption.bold()).frame(minHeight: 44)
+                                }.padding(.horizontal)
+                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                            }
+                        }
+                        .padding(.bottom, emLogin ? 0 : 86)
                     }
-                    if downloads.progresso != nil {
-                        VStack(spacing: 4) {
-                            ProgressView("Baixando…", value: downloads.progresso ?? 0)
-                            Button("Cancelar download") { downloads.cancelarDownload() }
-                                .font(.caption.bold()).frame(minHeight: 44)
-                        }.padding(.horizontal)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    playerOverlay(tamanho: geo.size)
+                    if !emLogin {
+                        IlhaAbas(
+                            abaAtiva: ponte.abaAtiva,
+                            recolhida: $ponte.ilhaRecolhida,
+                            escuro: emShorts,
+                            tocar: tocarAba)
                     }
-                }
-                if minimizado {
-                    HStack(spacing: 16) {
-                        Button {
-                            PonteWeb.compartilhada.web?.evaluateJavaScript(
-                                "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');if(v){v.paused?v.play():v.pause()}})()", completionHandler: nil)
-                        } label: {
-                            Image(systemName: "playpause.fill")
-                                .frame(width: 44, height: 44)
-                        }.accessibilityLabel("Pausar ou continuar")
-                        Text("Mini-player (janela reduzida)").font(.caption.bold())
-                        Spacer()
-                        Button("Expandir") { minimizado = false }
-                            .frame(minHeight: 44)
-                    }.padding(.horizontal, 16).frame(minHeight: 44)
-                }
-                if (emVideo || emShorts) && !emLogin {
-                    HStack(spacing: 12) {
-                        if emVideo {
-                            Button { pip() } label: {
-                                Label("Minimizar (PiP)", systemImage: "pip.enter")
-                                    .font(.caption.bold()).frame(minHeight: 44)
-                            }
-                        }
-                        Spacer()
-                        Button {
-                            if let web = PonteWeb.compartilhada.web {
-                                downloads.pedirOpcoes(da: web)
-                            }
-                        } label: {
-                            Label("Download", systemImage: "arrow.down.circle.fill")
-                                .font(.caption.bold()).frame(minHeight: 44)
-                        }
-                    }.padding(.horizontal, 16).frame(minHeight: 44)
-                }
-                if !emLogin {
-                HStack {
-                    aba("Início", "house.fill", "https://m.youtube.com/")
-                    aba("Shorts", "bolt.fill", "https://m.youtube.com/shorts")
-                    aba("Music", "music.note", "https://music.youtube.com/")
-                    aba("Você", "person.crop.circle", "https://m.youtube.com/feed/you")
-                }
-                .padding(5).frame(minHeight: max(44, CGFloat(jaci_vidro(Int32(VIDRO_ALTURA_ILHA)))))
-                .vidroCapsula(escuro: emShorts)
-                .foregroundStyle(emShorts ? .white : .primary)
-                .overlay(
-                    RoundedRectangle(cornerRadius: CGFloat(jaci_vidro(Int32(VIDRO_RAIO_ILHA))))
-                        .stroke(.white.opacity(Double(jaci_vidro(Int32(VIDRO_BORDA_OPACIDADE)))))
-                )
-                .shadow(radius: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_RAIO))), y: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_Y))))
-                .padding(.horizontal, 24).padding(.vertical, 8)
                 }
             }
             .background(emShorts ? Color.black : Color(.systemBackground))
@@ -406,14 +527,16 @@ struct YouTubeDoAndersonApp: App {
         let web = PonteWeb.compartilhada.web
         let novaUrl = web?.url?.absoluteString ?? ""
         if novaUrl != urlAtual { urlAtual = novaUrl }
-        if minimizado, !emVideo { minimizado = false } // B23
-        if (web?.estimatedProgress ?? 0) > 0.85
+        let novaUrlAba = PonteWeb.compartilhada.webAbaAtiva?.url?.absoluteString ?? ""
+        if novaUrlAba != urlAbaAtual { urlAbaAtual = novaUrlAba }
+        let webInicio = PonteWeb.compartilhada.webView(para: AbaApp.inicio.rawValue)
+        if webInicio.estimatedProgress > 0.85
             || Date().timeIntervalSince(inicioCarga) > 6 {
             if primeiraCarga { primeiraCarga = false }
         }
         tique += 1
         guard tique % 3 == 0, let web else { return }
-        conferirLogin(web)
+        conferirLogin(PonteWeb.compartilhada.webAbaAtiva ?? web)
         // Diagnóstico só coleta com a folha aberta.
         if mostrandoDiag { coletarDiag(web) }
     }
@@ -510,6 +633,7 @@ struct YouTubeDoAndersonApp: App {
             login: \(logado.map { $0 ? "sim" : "não" } ?? "?") via \(fonteLogin)
             rota: \(Self.rotaSemSegredo(urlAtual))
             PiP último: \(ultimoPip)
+            cache abas vivas: \(ponte.chavesCriadas.sorted().joined(separator: ","))             aba=\(ponte.abaAtiva.rawValue) player=\(ponte.estadoPlayer)             ilhaRecolhida=\(ponte.ilhaRecolhida)
             diag JS: \(js)
             """
         }
@@ -563,5 +687,91 @@ struct VidroCapsula: ViewModifier {
 extension View {
     func vidroCapsula(escuro: Bool = false, raio: Double? = nil) -> some View {
         modifier(VidroCapsula(escuro: escuro, raio: raio))
+    }
+}
+
+/// Ilha flutuante em overlay (recolher não redimensiona a
+/// webview): expandida com círculo que desliza entre abas;
+/// recolhida vira só o círculo da aba atual, toque expande.
+struct IlhaAbas: View {
+    let abaAtiva: AbaApp
+    @Binding var recolhida: Bool
+    let escuro: Bool
+    let tocar: (AbaApp) -> Void
+    @Namespace private var ilhaNS
+
+    var body: some View {
+        Group {
+            if recolhida {
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                        recolhida = false
+                    }
+                } label: {
+                    Image(systemName: icone(abaAtiva))
+                        .font(.system(size: 20))
+                        .frame(width: 52, height: 52)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Expandir barra de abas")
+                .padding(5)
+                .vidroCapsula(escuro: escuro)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 24)
+            } else {
+                HStack {
+                    aba(.inicio, "Início", "house.fill")
+                    aba(.shorts, "Shorts", "bolt.fill")
+                    aba(.music, "Music", "music.note")
+                    aba(.voce, "Você", "person.crop.circle")
+                }
+                .padding(5)
+                .frame(minHeight: max(44, CGFloat(jaci_vidro(Int32(VIDRO_ALTURA_ILHA)))))
+                .vidroCapsula(escuro: escuro)
+                .overlay(
+                    RoundedRectangle(cornerRadius: CGFloat(jaci_vidro(Int32(VIDRO_RAIO_ILHA))))
+                        .stroke(.white.opacity(Double(jaci_vidro(Int32(VIDRO_BORDA_OPACIDADE)))))
+                )
+                .shadow(radius: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_RAIO))),
+                        y: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_Y))))
+                .padding(.horizontal, 24)
+            }
+        }
+        .foregroundStyle(escuro ? .white : .primary)
+        .scaleEffect(recolhida
+            ? CGFloat(jaci_vidro(Int32(VIDRO_ESCALA_RECOLHIDA))) : 1,
+            anchor: .leading)
+        .padding(.bottom, 8)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: recolhida)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: abaAtiva)
+    }
+
+    @ViewBuilder func aba(_ aba: AbaApp, _ t: String, _ i: String) -> some View {
+        let selecionada = abaAtiva == aba
+        Button { tocar(aba) } label: {
+            ZStack {
+                if selecionada {
+                    Capsule()
+                        .fill(Color.primary.opacity(escuro ? 0.22 : 0.08))
+                        .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
+                }
+                VStack(spacing: 1) {
+                    Image(systemName: i).font(.system(size: 20))
+                    Text(t).font(.system(size: 10, weight: .medium))
+                }
+            }.frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(t)
+        .accessibilityAddTraits(selecionada ? .isSelected : [])
+    }
+
+    func icone(_ aba: AbaApp) -> String {
+        switch aba {
+        case .inicio: return "house.fill"
+        case .shorts: return "bolt.fill"
+        case .music: return "music.note"
+        case .voce: return "person.crop.circle"
+        }
     }
 }

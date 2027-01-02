@@ -23,8 +23,8 @@ import UIKit
 /// volta pra anterior/embutida (script já injetado nesta sessão
 /// não sai; o rollback vale na abertura seguinte).
 enum AtualizadorOTA {
-    /// Versão dos scripts embutidos neste binário (= OTA v14).
-    static let versaoEmbutida = 15
+    /// Versão dos scripts embutidos neste binário (= OTA v16).
+    static let versaoEmbutida = 16
     static let permitidos: Set<String> = ["script-layout.js", "script-player.js", "filtros.txt"]
     /// Aberturas seguidas sem confirmação antes de bloquear.
     private static let limiteAberturasSemSaude = 3

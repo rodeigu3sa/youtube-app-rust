@@ -59,9 +59,18 @@ enum {
     VIDRO_TRANSPARENCIA = 2,
     VIDRO_BORDA_OPACIDADE = 3,
     VIDRO_SOMBRA_RAIO = 4,
-    VIDRO_SOMBRA_Y = 5
+    VIDRO_SOMBRA_Y = 5,
+    VIDRO_ESCALA_RECOLHIDA = 6
 };
 double jaci_vidro(int32_t codigo);
+
+/// Aba viva: 0 início, 1 shorts, 2 music, 3 você, 4 player/outra.
+int32_t jaci_aba_url(const char *host, const char *caminho);
+/// 1 se a linha de chips aparece (só Home).
+int32_t jaci_mostrar_chips(int32_t aba, int32_t rota);
+/// 1 se a ilha recolhe dada a rolagem acumulada.
+int32_t jaci_ilha_recolhe(double deslocamento, double delta_acumulado,
+                          int32_t recolhida_atual);
 
 #ifdef __cplusplus
 }
