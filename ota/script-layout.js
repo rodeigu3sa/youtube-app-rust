@@ -91,7 +91,7 @@
   /* some o chrome nativo da web; quem desenha é este script */
   ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, ytm-header, #header{ display:none!important; }
   [has-pivot-bar="true"] ytm-app{ padding-bottom:0!important; }
-  ytm-app{ padding-top:calc(var(--jaci-topo) + 96px)!important; padding-bottom:calc(96px + var(--jaci-base))!important; }
+  ytm-app{ padding-top:calc(var(--jaci-topo) + 52px)!important; padding-bottom:calc(96px + var(--jaci-base))!important; }
   html[data-jaci-rota="assistir"] ytm-app{ padding-top:var(--jaci-topo)!important; padding-bottom:24px!important; }
   html[data-jaci-rota="shorts"] ytm-app{ padding-top:0!important; padding-bottom:0!important; background:#000!important; }
   html[data-jaci-rota="shorts"] body{ background:#000!important; }
@@ -130,7 +130,7 @@
   #jaci-feeds a.jaci-ativo{ background:var(--jaci-selecionado); padding:0 14px; margin:0 -12px; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.05); }
   html:not([data-jaci-rota="inicio"]):not([data-jaci-rota="inscricoes"]):not([data-jaci-rota="podcasts"]) #jaci-feeds{ display:none!important; }
   html[data-jaci-rota="inicio"] ytm-app, html[data-jaci-rota="inscricoes"] ytm-app, html[data-jaci-rota="podcasts"] ytm-app{
-    padding-top:calc(var(--jaci-topo) + var(--jaci-cabecalho) + var(--jaci-feeds))!important; }
+    padding-top:calc(var(--jaci-topo) + 52px)!important; } #jaci-feeds{display:none!important}
   /* chips nativos de tópico somem onde a linha de feeds assume; no assistir, viram pill do app */
   html[data-jaci-rota="inicio"] ytm-feed-filter-chip-bar-renderer,
   html[data-jaci-rota="inscricoes"] ytm-feed-filter-chip-bar-renderer{ display:none!important; }
@@ -283,7 +283,7 @@
     if (!document.body || document.getElementById('jaci-barra')) return;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci OTA v7 ✓');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v8 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);

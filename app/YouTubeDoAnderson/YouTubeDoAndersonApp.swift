@@ -4,6 +4,8 @@ import SwiftUI
 struct YouTubeDoAndersonApp: App {
     @StateObject private var downloads = GerenciadorDownloads()
     @State private var urlAtual = ""
+    @State private var logado = false
+    @State private var carregando = true
     private let relogio = Timer.publish(every: 0.8, on: .main, in: .common).autoconnect()
 
     init() { AtualizadorOTA.verificar() }
@@ -14,6 +16,7 @@ struct YouTubeDoAndersonApp: App {
         WindowGroup {
             ZStack(alignment: .bottomTrailing) {
                 TelaYouTube().ignoresSafeArea()
+                if carregando { VStack(alignment:.leading,spacing:14){ RoundedRectangle(cornerRadius:0).fill(.gray.opacity(0.25)).frame(height:220); ForEach(0..<3,id:\.self){_ in VStack(alignment:.leading,spacing:8){RoundedRectangle(cornerRadius:6).fill(.gray.opacity(0.25)).frame(height:18);RoundedRectangle(cornerRadius:6).fill(.gray.opacity(0.18)).frame(width:180,height:14)}.padding(.horizontal,16)}; Spacer() }.padding(.top,110).background(Color(.systemBackground)).allowsHitTesting(false) }
 
                 // Voltar nativo só fora do YouTube principal / Music.
                 if !urlAtual.contains("m.youtube.com") || urlAtual.contains("music.youtube.com") {
@@ -48,25 +51,27 @@ struct YouTubeDoAndersonApp: App {
 
                 // Chrome NATIVO (ilha + topo): não depende de script/OTA.
                 VStack(spacing:0){
+                  if !urlAtual.contains("/watch") && !urlAtual.contains("/shorts") {
                   HStack(spacing:14){
                     Button{ir("https://m.youtube.com/")}label:{HStack(spacing:5){Image(systemName:"play.rectangle.fill").foregroundStyle(.red).font(.title2);Text("YouTube").font(.headline).foregroundStyle(.primary)}}
                     Spacer()
                     Button{ir("https://music.youtube.com/")}label:{Label("Music",systemImage:"music.note").font(.subheadline.bold())}
-                    Button{ir("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F")}label:{Text("Entrar").font(.subheadline.bold()).padding(.horizontal,12).frame(height:32).overlay(Capsule().stroke(.secondary))}
+                    if !logado { Button{ir("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F")}label:{Text("Entrar").font(.subheadline.bold()).padding(.horizontal,12).frame(height:32).overlay(Capsule().stroke(.secondary))} }
                     Button{ir("https://m.youtube.com/feed/notifications")}label:{Image(systemName:"bell")}
-                  }.padding(.horizontal,16).padding(.top,54).padding(.bottom,8).background(.ultraThinMaterial)
+                  }.foregroundStyle(.primary).padding(.horizontal,16).padding(.top,54).padding(.bottom,8).background(.ultraThinMaterial)
+                  }
                   Spacer()
                   if urlAtual.contains("/watch") {
-                    Button{ir("https://m.youtube.com/")}label:{Label("Minimizar vídeo",systemImage:"chevron.down").font(.subheadline.bold()).padding(.horizontal,16).frame(height:44).background(.ultraThinMaterial,in:Capsule())}.padding(.bottom,8)
+                    Button{ir("https://m.youtube.com/")}label:{Label("Minimizar",systemImage:"chevron.down").font(.caption.bold()).padding(.horizontal,12).frame(height:36).background(.ultraThinMaterial,in:Capsule())}.padding(.bottom,8)
                   }
                   HStack{
                     aba("Início","house.fill","https://m.youtube.com/")
                     aba("Shorts","bolt.fill","https://m.youtube.com/shorts")
                     aba("Music","music.note","https://music.youtube.com/")
                     aba("Você","person.crop.circle","https://m.youtube.com/feed/you")
-                  }.padding(5).frame(height:62).background(.ultraThinMaterial,in:Capsule()).overlay(Capsule().stroke(.white.opacity(0.35))).shadow(radius:12,y:4).padding(.horizontal,24).padding(.bottom,14)
+                  }.padding(5).frame(height:62).background(urlAtual.contains("/shorts") ? AnyShapeStyle(Color.black.opacity(0.55)) : AnyShapeStyle(.ultraThinMaterial),in:Capsule()).foregroundStyle(urlAtual.contains("/shorts") ? .white : .primary).overlay(Capsule().stroke(.white.opacity(0.35))).shadow(radius:12,y:4).padding(.horizontal,24).padding(.bottom,14)
                 }
-                Text("OTA \(AtualizadorOTA.versaoInstalada()) · chrome nativo").font(.caption2).foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topTrailing).padding(.top,100).padding(.trailing,8)
+                
                 if downloads.progresso != nil {
                     ProgressView("Baixando…", value: downloads.progresso ?? 0)
                         .padding()
@@ -74,7 +79,7 @@ struct YouTubeDoAndersonApp: App {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .onReceive(relogio) { _ in urlAtual = PonteWeb.compartilhada.web?.url?.absoluteString ?? "" }
+            .onReceive(relogio) { _ in let web=PonteWeb.compartilhada.web; urlAtual=web?.url?.absoluteString ?? ""; carregando=(web?.isLoading ?? true) && (web?.estimatedProgress ?? 0)<0.85; web?.evaluateJavaScript("!!document.querySelector('ytm-pivot-bar-renderer img[src*=yt3],.topbar-menu-button-avatar-button img,ytm-account-header img') || !!localStorage.getItem('jaci-yt-avatar')"){v,_ in if let b=v as? Bool{logado=b}} }
             .sheet(isPresented: $downloads.mostrandoFolha) {
                 FolhaQualidade(gerenciador: downloads, titulo: downloads.tituloAtual)
             }

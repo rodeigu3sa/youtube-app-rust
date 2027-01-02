@@ -73,7 +73,7 @@ struct TelaYouTube: UIViewRepresentable {
         web.allowsBackForwardNavigationGestures = true
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.isOpaque = false
-        web.backgroundColor = .white
+        web.backgroundColor = .black; web.scrollView.backgroundColor = .black
 
         PonteWeb.compartilhada.web = web
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {

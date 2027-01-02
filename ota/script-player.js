@@ -11,11 +11,10 @@
 
   var CAMPOS_ANUNCIO = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams','muteOnStart','adInfo','adsControlFlowOpportunityType'];
 
-  function limpar(obj) {
-    if (!obj || typeof obj !== 'object') return obj;
-    for (var i = 0; i < CAMPOS_ANUNCIO.length; i++) {
-      if (CAMPOS_ANUNCIO[i] in obj) delete obj[CAMPOS_ANUNCIO[i]];
-    }
+  function limpar(obj, profundidade) {
+    if (!obj || typeof obj !== 'object' || (profundidade||0)>12) return obj;
+    for (var i = 0; i < CAMPOS_ANUNCIO.length; i++) if (CAMPOS_ANUNCIO[i] in obj) delete obj[CAMPOS_ANUNCIO[i]];
+    for (var k in obj) { var v=obj[k]; if (v && typeof v==='object') limpar(v,(profundidade||0)+1); }
     return obj;
   }
 
@@ -55,7 +54,7 @@
   var parseOriginal = JSON.parse;
   JSON.parse = function (texto) {
     var obj = parseOriginal.apply(this, arguments);
-    if (typeof texto === 'string' && texto.indexOf('adPlacements') !== -1) limpar(obj);
+    if (typeof texto === 'string' && /adPlacements|playerAds|adSlots/.test(texto)) limpar(obj);
     return obj;
   };
 
@@ -64,7 +63,9 @@
   var xhrOpen=XMLHttpRequest.prototype.open, xhrSend=XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open=function(m,u){this.__jaciUrl=u;return xhrOpen.apply(this,arguments);};
   XMLHttpRequest.prototype.send=function(){var x=this; if(x.__jaciUrl&&/youtubei\/v1\/(player|next|get_watch)/.test(x.__jaciUrl)){x.addEventListener('readystatechange',function(){if(x.readyState===4){try{var j=JSON.parse(x.responseText);limpar(j);window.__jaciResposta=j;}catch(e){}}});} return xhrSend.apply(this,arguments);};
-  setInterval(function(){var b=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,button[aria-label*="Pular"],button[aria-label*="Skip"]'); if(b)b.click(); var ad=document.querySelector('.ad-showing video, .ytp-ad-player-overlay'); var v=document.querySelector('video'); if(ad&&v){v.muted=true; if(isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.5){try{v.currentTime=v.duration-0.1;}catch(e){}}}},800);
+  setInterval(function(){var b=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,button[aria-label*="Pular"],button[aria-label*="Skip"],.ytm-ad-skip-button'); if(b)b.click(); var ad=document.querySelector('.ad-showing, .ytp-ad-player-overlay, .ytp-ad-module, ytm-ad-slot-renderer'); var v=document.querySelector('video'); if(ad&&v){v.muted=true; if(isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.5){try{v.currentTime=v.duration-0.1;}catch(e){}}}document.querySelectorAll('ytm-ad-slot-renderer,ytm-promoted-video-renderer,ytm-in-feed-ad-layout-renderer,ytm-companion-slot-renderer,.ytp-ad-overlay-container').forEach(function(e){e.remove();});
+  document.querySelectorAll('ytm-rich-item-renderer,ytm-video-with-context-renderer').forEach(function(e){if(/Patrocinado|Sponsored/.test(e.textContent||''))e.remove();});
+  },400);
 
   // Diálogo anti-bloqueador: fecha e retoma
   function vigiarDialogo() {

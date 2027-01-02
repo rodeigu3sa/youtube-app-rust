@@ -55,19 +55,29 @@ final class GerenciadorDownloads: ObservableObject {
     }
 
     func tentarInnerTube(da web: WKWebView) {
-        guard let url = web.url, let id = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="v"})?.value else { aviso="Download indisponível: abra o vídeo e tente de novo."; return }
-        var req = URLRequest(url: URL(string:"https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!)
-        req.httpMethod="POST"; req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        req.setValue("com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",forHTTPHeaderField:"User-Agent")
-        req.httpBody = try? JSONSerialization.data(withJSONObject:["context":["client":["clientName":"ANDROID_VR","clientVersion":"1.60.19","androidSdkVersion":32,"deviceMake":"Oculus","deviceModel":"Quest 3","hl":"pt","gl":"BR"]],"videoId":id,"playbackContext":["contentPlaybackContext":["html5Preference":"HTML5_PREF_WANTS"]],"racyCheckOk":true,"contentCheckOk":true])
-        URLSession.shared.dataTask(with:req){ [weak self] dados,_,_ in
-            guard let self, let dados, let texto=String(data:dados,encoding:.utf8) else { Task{@MainActor in self?.aviso="Download bloqueado pelo YouTube (SABR/cipher)."}; return }
-            var tam=0
-            guard let ptr=jaci_download_opcoes(texto,&tam),tam>0 else { Task{@MainActor in self.aviso="Download bloqueado pelo YouTube (SABR/cipher)."}; return }
+        let caminho = web.url?.path ?? ""
+        let id = URLComponents(url:web.url ?? URL(string:"https://m.youtube.com")!,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="v"})?.value ?? (caminho.hasPrefix("/shorts/") ? String(caminho.dropFirst(8)) : nil)
+        guard let id, !id.isEmpty else { aviso="Download indisponível: abra o vídeo e tente de novo."; return }
+        let clientes: [[String:Any]] = [
+          ["clientName":"ANDROID_VR","clientVersion":"1.60.19","androidSdkVersion":32,"deviceMake":"Oculus","deviceModel":"Quest 3","hl":"pt","gl":"BR"],
+          ["clientName":"IOS","clientVersion":"19.45.4","deviceMake":"Apple","deviceModel":"iPhone16,2","hl":"pt","gl":"BR"],
+          ["clientName":"ANDROID","clientVersion":"19.09.37","androidSdkVersion":30,"hl":"pt","gl":"BR"],
+          ["clientName":"TVHTML5_SIMPLY_EMBEDDED_PLAYER","clientVersion":"2.0","hl":"pt","gl":"BR"],
+          ["clientName":"WEB_EMBEDDED_PLAYER","clientVersion":"1.20240101.00.00","hl":"pt","gl":"BR"]]
+        func tentar(_ i:Int){
+          if i>=clientes.count { Task{@MainActor in self.aviso="Download bloqueado pelo YouTube (SABR/cipher/PO token) em 5 clientes. Sem URL direta — nem áudio liberou."}; return }
+          var req=URLRequest(url:URL(string:"https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!)
+          req.httpMethod="POST"; req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+          req.httpBody=try? JSONSerialization.data(withJSONObject:["context":["client":clientes[i]],"videoId":id,"playbackContext":["contentPlaybackContext":["html5Preference":"HTML5_PREF_WANTS"]],"racyCheckOk":true,"contentCheckOk":true])
+          URLSession.shared.dataTask(with:req){ [weak self] dados,_,_ in
+            guard let self, let dados, let texto=String(data:dados,encoding:.utf8) else { tentar(i+1); return }
+            var tam=0; guard let ptr=jaci_download_opcoes(texto,&tam),tam>0 else { tentar(i+1); return }
             let json=Data(bytes:ptr,count:tam); jaci_liberar_texto(ptr,tam)
             let ops=(try? JSONDecoder().decode([OpcaoDownload].self,from:json)) ?? []
-            Task{@MainActor in if ops.isEmpty{self.aviso="Download bloqueado pelo YouTube (SABR/cipher/PO token). Sem URL direta."}else{self.opcoes=ops;self.mostrandoFolha=true}}
-        }.resume()
+            if ops.isEmpty { tentar(i+1) } else { Task{@MainActor in self.opcoes=ops; self.mostrandoFolha=true} }
+          }.resume()
+        }
+        tentar(0)
     }
     func baixar(_ opcao: OpcaoDownload, titulo: String) {
         mostrandoFolha = false
