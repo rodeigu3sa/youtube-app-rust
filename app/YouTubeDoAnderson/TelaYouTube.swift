@@ -57,7 +57,7 @@ struct TelaYouTube: UIViewRepresentable {
         web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
         web.scrollView.contentInsetAdjustmentBehavior = .never
-        web.isOpaque = false
+        web.isOpaque = true
         web.backgroundColor = .systemBackground
         web.scrollView.backgroundColor = .systemBackground
         PonteWeb.compartilhada.web = web
@@ -69,8 +69,13 @@ struct TelaYouTube: UIViewRepresentable {
             filtrosAceitos = filtrosOTA
         }
         var tamanhoRegras = 0
-        let ponteiroRegras = filtrosAceitos.map { jaci_regras_webkit_de($0, &tamanhoRegras) }
-            ?? jaci_regras_webkit(&tamanhoRegras)
+        let ponteiroRegras: UnsafeMutablePointer<UInt8>?
+        if let filtrosAceitos {
+            ponteiroRegras = jaci_regras_webkit_de(filtrosAceitos, &tamanhoRegras)
+                ?? jaci_regras_webkit(&tamanhoRegras)
+        } else {
+            ponteiroRegras = jaci_regras_webkit(&tamanhoRegras)
+        }
         func carregarInicial() {
             if web.url == nil, let u = URL(string: String(cString: jaci_url_inicial())) {
                 web.load(URLRequest(url: u))

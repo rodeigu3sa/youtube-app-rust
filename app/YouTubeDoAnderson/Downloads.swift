@@ -29,7 +29,7 @@ struct OpcaoDownload: Decodable, Identifiable {
     let soAudio: Bool
     let tamanhoBytes: Int64
     let urlAudio: String?
-    var id: Int { itag }
+    var id: String { "\(itag)-\(altura ?? 0)-\(tamanhoBytes)-\(url.hashValue)" }
     var extensaoFinal: String { extensao ?? (soAudio ? "m4a" : "mp4") }
     var tamanhoTexto: String {
         tamanhoBytes > 0
@@ -150,7 +150,7 @@ final class GerenciadorDownloads: ObservableObject {
             forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage ?? 0
         let margem: Int64 = 50 * 1_024 * 1_024
-        guard livre > bytes + margem else {
+        guard livre > min(bytes, Int64.max / 2) + margem else {
             throw NSError(domain: "download", code: 5, userInfo: [
                 NSLocalizedDescriptionKey:
                     "espaço insuficiente: precisa de "
@@ -522,7 +522,7 @@ final class GerenciadorDownloads: ObservableObject {
     ) async throws -> URL {
         defer { limparTemporarios() }
         // Vídeo + áudio (estimado) + saída do mux têm que caber.
-        try garantirEspaco(para: opcao.tamanhoBytes * 2)
+        try garantirEspaco(para: min(opcao.tamanhoBytes, Int64.max / 4) * 2)
         // Progresso real combinado: vídeo 0–45%, áudio 0–45%, mux 90–100%.
         final class Fracoes { var video = 0.0; var audio = 0.0 }
         let f = Fracoes()
