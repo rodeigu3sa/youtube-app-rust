@@ -96,10 +96,18 @@ fn seletor_valido(seletor: &str) -> bool {
     if seletor.is_empty() || seletor.len() > 512 {
         return false;
     }
+    // P2: `|` (namespace/coluna: `*|*`, `div|*`) e `\` (escape
+    // CSS: `\62 ody` é body disfarçado) fora, em qualquer lugar —
+    // nosso uso legítimo não precisa de nenhum dos dois e ambos
+    // furariam a denylist abaixo.
+    if seletor.contains('|') || seletor.contains('\\') {
+        return false;
+    }
     // Denylist: seletor que apaga a página inteira nunca entra,
     // venha de onde vier — html/body em qualquer composto (alvo ou
     // ancestral: `div body`, `:where(html body)`,
-    // `:is(.ad, html *)`), * como primeiro composto, :root em
+    // `:is(.ad, html *)`), * pelado como qualquer composto
+    // (`div *` apaga todos os descendentes), :root em
     // qualquer composto e as formas funcionais que escondem a
     // raiz (:is(body), :where(html), :has(body), :is(*),
     // :not(...) com raiz dentro também fora: simples e seguro,
@@ -157,20 +165,21 @@ fn seletor_valido(seletor: &str) -> bool {
         }
     }
     // Fora das funcionais também: html/body em qualquer composto
-    // (`div body` casa o body; `.ad html` idem) e * abrindo
-    // qualquer parte da lista. `div *.ad` segue válido: *
-    // restrito por ancestral+classe não apaga a página.
+    // (`div body` casa o body; `.ad html` idem) e * pelado em
+    // QUALQUER posição (`div *`, `.ad + *`, `div * span` apagam
+    // descendentes/irmãos em massa; só pseudo depois do * —
+    // `*:hover`, `*:not(.ad)` — não restringe nada). `div *.ad`
+    // segue válido: * restrito por classe/id/atributo não apaga
+    // a página.
     for parte in compacto.split(',') {
-        for (indice, composto) in parte
-            .split([' ', '>', '+', '~'])
-            .filter(|c| !c.is_empty())
-            .enumerate()
-        {
+        for composto in parte.split([' ', '>', '+', '~']).filter(|c| !c.is_empty()) {
             let base = composto
                 .split(['.', '#', '[', ':', '(', ')'])
                 .next()
                 .unwrap_or("");
-            if matches!(base, "html" | "body") || (indice == 0 && base == "*") {
+            let universal_sem_restricao = composto.starts_with('*')
+                && !matches!(composto.as_bytes().get(1), Some(b'.' | b'#' | b'['));
+            if matches!(base, "html" | "body") || universal_sem_restricao {
                 return false;
             }
         }
@@ -570,12 +579,25 @@ site-ruim##.ad\n";
             "div body",
             ".ad html",
             "html *",
+            // * pelado em qualquer posição (conferência final):
+            // descendente/irmão em massa, não só abrindo a lista.
+            "div *",
+            ".ad *",
+            "div * span",
+            "div + *",
+            "div ~ *",
+            ".ad, div *",
+            "div *:hover",
+            "div *:not(.ad)",
         ] {
             assert!(!seletor_valido(seletor), "{seletor}");
         }
         assert!(seletor_valido(":is(.ad-container, .promo)"));
         assert!(seletor_valido("ytm-ad-slot-renderer:has(.badge)"));
+        // * restrito por classe/id/atributo segue válido.
         assert!(seletor_valido("div *.ad"));
+        assert!(seletor_valido("div *#ad"));
+        assert!(seletor_valido("div *[data-ad]"));
         assert!(seletor_valido(".body-ad"));
         assert!(seletor_valido("[aria-label=\"body\"]"));
     }
@@ -608,5 +630,14 @@ site-ruim##.ad\n";
         assert!(seletor_valido("ytm-ad-slot-renderer"));
         assert!(!seletor_valido(".x{background:url(evil)}"));
         assert!(!seletor_valido(".a;.b"));
+        // P2: namespace/coluna e escape CSS fora — `*|*` casa
+        // tudo e `\62 ody` é body disfarçado pra denylist.
+        assert!(!seletor_valido("*|*"));
+        assert!(!seletor_valido("div|*"));
+        assert!(!seletor_valido("*|body"));
+        assert!(!seletor_valido("div || span"));
+        assert!(!seletor_valido("\\62 ody"));
+        assert!(!seletor_valido("b\\6fdy"));
+        assert!(!seletor_valido(".\\61 d"));
     }
 }

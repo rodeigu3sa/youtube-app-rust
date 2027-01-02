@@ -324,14 +324,20 @@ struct YouTubeDoAndersonApp: App {
                         Capsule().fill(.secondary.opacity(0.5))
                             .frame(width: 40, height: 5)
                         Spacer()
+                        // Botões clear sobre o vídeo: foreground
+                        // branco sempre (primary no claro sumia no
+                        // dimming do clear); o .primary do HStack
+                        // abaixo não sobrescreve o de cada botão.
                         Button { ponte.minimizarPlayer() } label: {
                             Label("Minimizar", systemImage: "chevron.down")
                                 .font(.caption.bold()).frame(minHeight: 44)
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 10).vidroCapsula(claro: true)
                         }
                         Button { pip() } label: {
                             Label("PiP", systemImage: "pip.enter")
                                 .font(.caption.bold()).frame(minHeight: 44)
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 10).vidroCapsula(claro: true)
                         }
                         Button {
@@ -341,6 +347,7 @@ struct YouTubeDoAndersonApp: App {
                         } label: {
                             Label("Download", systemImage: "arrow.down.circle.fill")
                                 .font(.caption.bold()).frame(minHeight: 44)
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 10).vidroCapsula(claro: true)
                         }
                     }

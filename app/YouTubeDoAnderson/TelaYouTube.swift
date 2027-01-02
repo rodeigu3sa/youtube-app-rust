@@ -109,6 +109,12 @@ final class PonteWeb: ObservableObject {
     /// Origem registrada de cada webview (de onde foi aberta).
     private(set) var origens: [String: String] = [:]
     var recarregouAposCrash: Set<String> = []
+    /// Chaves que travaram 2x sem didFinish depois: fora de foco
+    /// não alerta por cima de outra aba, mas ao focar a aba o
+    /// erroCarga com retry aparece (Home morta não fica muda).
+    /// Limpa no didFinish (retry que carregou) ou no despejo
+    /// (webview destruída renasce carregando do zero).
+    var travouDuasVezes: Set<String> = []
 
     static let chavePlayer = "player"
 
@@ -274,6 +280,10 @@ final class PonteWeb: ObservableObject {
             webs.removeValue(forKey: vitima)
             coordenadores.removeValue(forKey: vitima)
             chavesCriadas.remove(vitima)
+            // Webview destruída renasce do zero: marca de crash
+            // da encarnação anterior não alerta na nova.
+            recarregouAposCrash.remove(vitima)
+            travouDuasVezes.remove(vitima)
             ordemUso.removeAll { $0 == vitima }
         }
     }
@@ -403,12 +413,26 @@ final class PonteWeb: ObservableObject {
         }
     }
 
+    /// Alerta de 2º crash com retry (botão recarrega a webview
+    /// dona da chave): em foco na hora, fora de foco só ao focar.
+    func mostrarErroTravouDuasVezes(_ chave: String) {
+        erroCargaChave = chave
+        erroCarga = "A página travou duas vezes. Toque em tentar de novo."
+    }
+
     func trocarAba(_ aba: AbaApp) {
         if aba == abaAtiva {
+            ilhaRecolhida = false
+            // Aba atual morta (2º crash, alerta já fechado uma
+            // vez): toque nela reabre o retry, não rola pro topo
+            // de uma página que não existe mais.
+            if travouDuasVezes.contains(aba.rawValue) {
+                mostrarErroTravouDuasVezes(aba.rawValue)
+                return
+            }
             // Toque na aba atual volta ao topo, como o oficial.
             webAbaAtiva?.evaluateJavaScript(
                 "window.scrollTo({top:0,behavior:'smooth'})", completionHandler: nil)
-            ilhaRecolhida = false
             return
         }
         capturarSnapshot(abaAtiva.rawValue)
@@ -433,6 +457,12 @@ final class PonteWeb: ObservableObject {
         withAnimation(springIlha()) {
             abaAtiva = aba
             ilhaRecolhida = false
+        }
+        // Focou aba que travou 2x fora de foco (ex.: Home
+        // enquanto outra aba estava em foco): agora sim o
+        // erroCarga com retry, em vez de página morta muda.
+        if travouDuasVezes.contains(aba.rawValue) {
+            mostrarErroTravouDuasVezes(aba.rawValue)
         }
     }
 
@@ -963,12 +993,15 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
         if ponte.recarregouAposCrash.contains(chave) {
             // Teto: 2º crash NUNCA recarrega sozinho, nem a Home
             // fora de foco (antes removia a marca e recarregava,
-            // crash->reload em loop sem teto). A marca fica até
-            // um didFinish ou o retry manual limpar; fora de foco
-            // não mostra alerta por cima de outra aba.
+            // crash->reload em loop sem teto). Marca
+            // travouDuasVezes: em foco alerta com retry já; fora
+            // de foco não interrompe outra aba, mas o alerta
+            // aparece ao focar a aba (trocarAba) — Home morta
+            // nunca fica muda. As marcas limpam no didFinish
+            // (retry que carregou de verdade) ou no despejo.
+            ponte.travouDuasVezes.insert(chave)
             if emFoco {
-                ponte.erroCargaChave = chave
-                ponte.erroCarga = "A página travou duas vezes. Toque em tentar de novo."
+                ponte.mostrarErroTravouDuasVezes(chave)
             }
         } else {
             ponte.recarregouAposCrash.insert(chave)
@@ -979,6 +1012,7 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let ponte else { return }
         ponte.recarregouAposCrash.remove(chave)
+        ponte.travouDuasVezes.remove(chave)
         if ponte.erroCargaChave == chave {
             ponte.erroCarga = nil
             ponte.erroCargaChave = nil
