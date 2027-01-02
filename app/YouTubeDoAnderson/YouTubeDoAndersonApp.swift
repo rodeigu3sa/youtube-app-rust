@@ -156,7 +156,7 @@ struct YouTubeDoAndersonApp: App {
                 web.evaluateJavaScript(
                     "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');"
                     + "const alvo=document.querySelector('#player-container-id,.player-container')||v;"
-                    + "if(alvo)alvo.scrollIntoView({block:'start'});})()")
+                    + "if(alvo)alvo.scrollIntoView({block:'start'});})()", completionHandler: nil)
                 minimizado = true
                 // O webkit pode entrar em PiP DEPOIS do timeout do
                 // JS: confere de novo e desfaz o mini se entrou.
@@ -289,7 +289,7 @@ struct YouTubeDoAndersonApp: App {
                     HStack(spacing: 16) {
                         Button {
                             PonteWeb.compartilhada.web?.evaluateJavaScript(
-                                "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');if(v){v.paused?v.play():v.pause()}})()")
+                                "(()=>{const v=window.__jaciVideoPrincipal?window.__jaciVideoPrincipal():document.querySelector('video');if(v){v.paused?v.play():v.pause()}})()", completionHandler: nil)
                         } label: {
                             Image(systemName: "playpause.fill")
                                 .frame(width: 44, height: 44)
@@ -326,14 +326,14 @@ struct YouTubeDoAndersonApp: App {
                     aba("Music", "music.note", "https://music.youtube.com/")
                     aba("Você", "person.crop.circle", "https://m.youtube.com/feed/you")
                 }
-                .padding(5).frame(minHeight: max(44, jaci_vidro(VIDRO_ALTURA_ILHA)))
+                .padding(5).frame(minHeight: max(44, CGFloat(jaci_vidro(Int32(VIDRO_ALTURA_ILHA)))))
                 .vidroCapsula(escuro: emShorts)
                 .foregroundStyle(emShorts ? .white : .primary)
                 .overlay(
-                    RoundedRectangle(cornerRadius: jaci_vidro(VIDRO_RAIO_ILHA))
-                        .stroke(.white.opacity(jaci_vidro(VIDRO_BORDA_OPACIDADE)))
+                    RoundedRectangle(cornerRadius: CGFloat(jaci_vidro(Int32(VIDRO_RAIO_ILHA))))
+                        .stroke(.white.opacity(Double(jaci_vidro(Int32(VIDRO_BORDA_OPACIDADE)))))
                 )
-                .shadow(radius: jaci_vidro(VIDRO_SOMBRA_RAIO), y: jaci_vidro(VIDRO_SOMBRA_Y))
+                .shadow(radius: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_RAIO))), y: CGFloat(jaci_vidro(Int32(VIDRO_SOMBRA_Y))))
                 .padding(.horizontal, 24).padding(.vertical, 8)
                 }
             }
@@ -529,7 +529,7 @@ struct VidroCapsula: ViewModifier {
     private var reduzirTransparencia
 
     @ViewBuilder func body(content: Content) -> some View {
-        let raioFinal = raio ?? jaci_vidro(VIDRO_RAIO_ILHA)
+        let raioFinal = raio.map { CGFloat($0) } ?? CGFloat(jaci_vidro(Int32(VIDRO_RAIO_ILHA)))
         let forma = RoundedRectangle(cornerRadius: raioFinal)
         if #available(iOS 26.0, *), !reduzirTransparencia {
             if escuro {
@@ -538,7 +538,7 @@ struct VidroCapsula: ViewModifier {
                     .regular.tint(.black.opacity(0.55)), in: forma)
             } else {
                 content.glassEffect(
-                    .regular.tint(.white.opacity(jaci_vidro(VIDRO_TRANSPARENCIA) * 0.5)),
+                    .regular.tint(.white.opacity(Double(jaci_vidro(Int32(VIDRO_TRANSPARENCIA))) * 0.5)),
                     in: forma)
             }
         } else if escuro {
