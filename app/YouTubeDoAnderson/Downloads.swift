@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import AVFoundation
 
 /// UI/UX nativa de download: botão flutuante, folha de qualidade,
 /// progresso e compartilhamento — tudo SwiftUI. A regra (quais
@@ -11,6 +12,7 @@ struct OpcaoDownload: Decodable, Identifiable {
     let url: String
     let soAudio: Bool
     let tamanhoBytes: Int64
+    let urlAudio: String?
     var id: Int { itag }
     var tamanhoTexto: String {
         tamanhoBytes > 0
@@ -80,8 +82,38 @@ final class GerenciadorDownloads: ObservableObject {
         }
         tentar(0)
     }
+
+    func baixarEMuxar(_ opcao: OpcaoDownload, audio: String, titulo: String) {
+        guard let uv = URL(string: opcao.url), let ua = URL(string: audio),
+              [uv, ua].allSatisfy({ $0.scheme == "https" && ($0.host == "googlevideo.com" || $0.host?.hasSuffix(".googlevideo.com") == true) }) else { aviso = "URL de download não confiável."; return }
+        progresso = 0
+        Task {
+            do {
+                let (fv, _) = try await URLSession.shared.download(from: uv)
+                let (fa, _) = try await URLSession.shared.download(from: ua)
+                let comp = AVMutableComposition()
+                let av = AVURLAsset(url: fv); let aa = AVURLAsset(url: fa)
+                guard let tv = try await av.loadTracks(withMediaType: .video).first,
+                      let ta = try await aa.loadTracks(withMediaType: .audio).first,
+                      let cv = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+                      let ca = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw NSError(domain: "mux", code: 1) }
+                let dur = try await av.load(.duration)
+                try cv.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: tv, at: .zero)
+                try ca.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: ta, at: .zero)
+                let nome = (titulo.isEmpty ? "video" : titulo).components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
+                let destino = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(nome).appendingPathExtension("mp4")
+                try? FileManager.default.removeItem(at: destino)
+                guard let exp = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough) else { throw NSError(domain: "mux", code: 2) }
+                exp.outputURL = destino; exp.outputFileType = .mp4
+                await exp.export()
+                progresso = nil
+                if exp.status == .completed { arquivoPronto = destino } else { aviso = "Mux falhou; tente áudio ou 360p progressivo." }
+            } catch { progresso = nil; aviso = "Download adaptativo falhou (SABR/PO pode ter barrado)." }
+        }
+    }
     func baixar(_ opcao: OpcaoDownload, titulo: String) {
         mostrandoFolha = false
+        if let ua = opcao.urlAudio, !ua.isEmpty { baixarEMuxar(opcao, audio: ua, titulo: titulo); return }
         guard let url = URL(string: opcao.url), url.scheme == "https",
               url.host == "googlevideo.com" || url.host?.hasSuffix(".googlevideo.com") == true else {
             aviso = "URL de download não confiável."

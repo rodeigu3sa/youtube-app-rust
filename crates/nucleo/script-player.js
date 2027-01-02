@@ -64,7 +64,7 @@
   XMLHttpRequest.prototype.send=function(){var x=this; if(x.__jaciUrl&&/youtubei\/v1\/(player|next|get_watch)/.test(x.__jaciUrl)){x.addEventListener('readystatechange',function(){if(x.readyState===4){try{var j=JSON.parse(x.responseText);limpar(j);window.__jaciResposta=j;}catch(e){}}});} return xhrSend.apply(this,arguments);};
   setInterval(function(){var b=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,button[aria-label*="Pular"],button[aria-label*="Skip"],.ytm-ad-skip-button'); if(b)b.click(); var ad=document.querySelector('#movie_player.ad-showing,#movie_player.ad-interrupting,.html5-video-player.ad-showing,.html5-video-player.ad-interrupting'); var v=document.querySelector('video'); if(ad&&v){if(window.__jaciMudoAntes===undefined)window.__jaciMudoAntes=v.muted; v.muted=true; if(isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.5){try{v.currentTime=v.duration-0.1;}catch(e){}}} else if(v&&window.__jaciMudoAntes!==undefined){v.muted=window.__jaciMudoAntes; delete window.__jaciMudoAntes;}document.querySelectorAll('ytm-ad-slot-renderer,ytm-promoted-video-renderer,ytm-in-feed-ad-layout-renderer,ytm-companion-slot-renderer,.ytp-ad-overlay-container').forEach(function(e){e.remove();});
   document.querySelectorAll('ytm-rich-item-renderer,ytm-video-with-context-renderer').forEach(function(e){if(/Patrocinado|Sponsored/.test(e.textContent||''))e.remove();});
-  try{var mp=document.querySelector('#movie_player'); var vid=new URLSearchParams(location.search).get('v'); if(mp&&vid&&window.__jaciQualidade!==vid&&mp.setPlaybackQualityRange){window.__jaciQualidade=vid; mp.setPlaybackQualityRange('hd720','hd720');}}catch(e){}
+  try{var mp=document.querySelector('#movie_player'); var vid=new URLSearchParams(location.search).get('v'); if(mp&&vid&&mp.getAvailableQualityLevels){var niveis=mp.getAvailableQualityLevels()||[]; var alvo=['hd1080','hd720','large'].find(function(q){return niveis.indexOf(q)>=0;}); if(alvo&&window.__jaciQualidade!==vid+alvo){window.__jaciQualidade=vid+alvo; if(mp.setPlaybackQualityRange)mp.setPlaybackQualityRange(alvo,alvo); if(mp.setPlaybackQuality)mp.setPlaybackQuality(alvo);}}}catch(e){}
   document.querySelectorAll('ytm-rich-section-renderer,ytm-shelf-renderer,ytm-item-section-renderer').forEach(function(e){if(/Joguinhos|Playables/.test((e.querySelector('h2,ytm-shelf-header-renderer')||{}).textContent||''))e.remove();});
   },800);
 
@@ -110,4 +110,10 @@ document.addEventListener('yt-navigate-start', () => { window.__jaciResposta = n
     for(var i=0;i<segmentos.length;i++){var s=segmentos[i];
       if(vid.currentTime>=s[0]&&vid.currentTime<s[1]-0.3){vid.currentTime=s[1];break;}}
   },500);
+})();
+
+// SPA: guarda/restaura rolagem por rota (estado sem recarregar).
+(function(){var pos={};var rota=location.pathname+location.search;
+setInterval(function(){pos[rota]=window.scrollY;},400);
+document.addEventListener('yt-navigate-finish',function(){rota=location.pathname+location.search;var y=pos[rota];if(y)setTimeout(function(){window.scrollTo(0,y);},300);});
 })();

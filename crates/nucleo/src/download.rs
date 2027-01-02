@@ -17,6 +17,7 @@ pub struct OpcaoDownload {
     pub altura: i64,
     pub so_audio: bool,
     pub tamanho_bytes: i64,
+    pub url_audio: String,
 }
 
 fn texto(v: &Value, chave: &str) -> String {
@@ -63,6 +64,7 @@ fn opcao_de(formato: &Value) -> Option<OpcaoDownload> {
         altura,
         so_audio,
         tamanho_bytes: numero(formato, "contentLength"),
+        url_audio: String::new(),
     })
 }
 
@@ -82,7 +84,29 @@ pub fn opcoes_da_resposta(resposta_json: &str) -> Vec<OpcaoDownload> {
         opcoes.extend(lista.iter().filter_map(opcao_de));
     }
     if let Some(lista) = streaming.get("adaptiveFormats").and_then(Value::as_array) {
-        opcoes.extend(lista.iter().filter_map(opcao_de).filter(|o| o.so_audio));
+        let adaptativos: Vec<OpcaoDownload> = lista.iter().filter_map(opcao_de).collect();
+        // VISION_OS entrega adaptativo direto: pareia vídeo mp4 <=1080
+        // com melhor áudio mp4; casca muxa passthrough AVFoundation.
+        let melhor_audio = adaptativos
+            .iter()
+            .filter(|o| o.so_audio && o.mime.starts_with("audio/mp4"))
+            .max_by_key(|o| o.tamanho_bytes)
+            .cloned();
+        for mut video in adaptativos
+            .iter()
+            .filter(|o| {
+                !o.so_audio && o.mime.starts_with("video/mp4") && o.altura > 0 && o.altura <= 1080
+            })
+            .cloned()
+        {
+            if let Some(audio) = &melhor_audio {
+                video.url_audio = audio.url.clone();
+                video.tamanho_bytes += audio.tamanho_bytes;
+                video.rotulo = format!("{} (vídeo+áudio)", video.rotulo);
+                opcoes.push(video);
+            }
+        }
+        opcoes.extend(adaptativos.into_iter().filter(|o| o.so_audio));
     }
     opcoes.sort_by_key(|o| (o.so_audio, std::cmp::Reverse(o.altura)));
     opcoes.dedup_by(|a, b| a.itag == b.itag);
@@ -118,11 +142,42 @@ pub fn opcoes_json(resposta_json: &str) -> String {
             serde_json::json!({
                 "itag": o.itag, "rotulo": o.rotulo, "url": o.url,
                 "mime": o.mime, "altura": o.altura,
-                "soAudio": o.so_audio, "tamanhoBytes": o.tamanho_bytes
+                "soAudio": o.so_audio, "tamanhoBytes": o.tamanho_bytes, "urlAudio": o.url_audio
             })
         })
         .collect();
     Value::Array(itens).to_string()
+}
+
+/// Diagnóstico honesto quando não há URL direta.
+pub fn motivo_sem_opcoes(resposta_json: &str) -> &'static str {
+    let Ok(raiz) = serde_json::from_str::<Value>(resposta_json) else {
+        return "resposta inválida";
+    };
+    if let Some(status) = raiz
+        .pointer("/playabilityStatus/status")
+        .and_then(Value::as_str)
+    {
+        if status != "OK" {
+            return "vídeo indisponível para este cliente";
+        }
+    }
+    let Some(streaming) = raiz.get("streamingData") else {
+        return "sem streamingData (SABR/PO token)";
+    };
+    if streaming.get("serverAbrStreamingUrl").is_some() {
+        return "SABR sem URL direta";
+    }
+    let cipher = streaming
+        .get("adaptiveFormats")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().any(|f| f.get("signatureCipher").is_some()))
+        .unwrap_or(false);
+    if cipher {
+        "cipher sem decipher"
+    } else {
+        "sem formato direto"
+    }
 }
 
 #[cfg(test)]
@@ -134,17 +189,32 @@ mod testes {
       {"itag":22,"url":"https://v/22","mimeType":"video/mp4","height":720,"qualityLabel":"720p","contentLength":"2000"}],
      "adaptiveFormats":[
       {"itag":140,"url":"https://v/140","mimeType":"audio/mp4","averageBitrate":128000},
+      {"itag":136,"url":"https://v/136","mimeType":"video/mp4","height":720,"qualityLabel":"720p","contentLength":"3000"},
       {"itag":137,"mimeType":"video/mp4","height":1080,"signatureCipher":"s=abc"}]}}"#;
 
     #[test]
     fn opcoes_ordenadas_sem_cipher() {
         let opcoes = opcoes_da_resposta(RESPOSTA);
-        assert_eq!(opcoes.len(), 3);
+        assert_eq!(opcoes.len(), 4);
         assert_eq!(opcoes[0].rotulo, "720p");
-        assert!(opcoes[2].so_audio);
+        assert!(opcoes
+            .iter()
+            .any(|o| o.itag == 136 && o.url_audio == "https://v/140"));
+        assert!(opcoes.last().unwrap().so_audio);
         assert!(opcoes.iter().all(|o| o.itag != 137));
     }
 
+    #[test]
+    fn motivo_sabr_e_cipher() {
+        assert_eq!(
+            motivo_sem_opcoes(r#"{"streamingData":{"serverAbrStreamingUrl":"https://x"}}"#),
+            "SABR sem URL direta"
+        );
+        assert_eq!(
+            motivo_sem_opcoes(r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"#),
+            "vídeo indisponível para este cliente"
+        );
+    }
     #[test]
     fn nome_seguro() {
         assert_eq!(nome_arquivo("A/B: teste!", false), "A B teste.mp4");

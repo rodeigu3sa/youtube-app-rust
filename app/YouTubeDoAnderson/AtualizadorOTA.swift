@@ -14,7 +14,10 @@ enum AtualizadorOTA {
 
     /// Script salvo pelo OTA, se houver (senão a casca usa o embutido).
     static func scriptSalvo(_ nome: String) -> String? {
-        try? String(contentsOf: pasta.appendingPathComponent(nome), encoding: .utf8)
+        let atual = try? String(contentsOf: pasta.appendingPathComponent(nome), encoding: .utf8)
+        if let atual, atual.count > 200 { return atual }
+        // Rollback real: .anterior lido se atual sumiu/corrompeu.
+        return try? String(contentsOf: pasta.appendingPathComponent(nome + ".anterior"), encoding: .utf8)
     }
 
     static func versaoInstalada() -> Int { Int((try? String(contentsOf: pasta.appendingPathComponent("versao.txt"), encoding: .utf8)) ?? "0") ?? 0 }
