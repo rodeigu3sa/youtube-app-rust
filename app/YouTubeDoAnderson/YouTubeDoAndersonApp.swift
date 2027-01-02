@@ -1132,6 +1132,17 @@ struct FolhaBusca: View {
 
     var body: some View {
         NavigationStack {
+            // searchFocused é iOS 18+; deployment é 17.0.
+            // No 17 a busca abre sem foco automático.
+            if #available(iOS 18.0, *) {
+                listaBusca.searchFocused($focado)
+            } else {
+                listaBusca
+            }
+        }
+    }
+
+    @ViewBuilder private var listaBusca: some View {
             List {
                 if sugestoes.isEmpty {
                     Text("Digite pra ver sugestões")
@@ -1156,7 +1167,6 @@ struct FolhaBusca: View {
             }
             .searchable(text: $termo, placement: .navigationBarDrawer(
                 displayMode: .always), prompt: "Pesquisar no YouTube")
-            .searchFocused($focado)
             .onSubmit(of: .search) {
                 if !termo.trimmingCharacters(in: .whitespaces).isEmpty {
                     buscar(termo)
@@ -1169,7 +1179,6 @@ struct FolhaBusca: View {
                 try? await Task.sleep(nanoseconds: 350_000_000)
                 focado = true
             }
-        }
     }
 
     private func carregarSugestoes(_ texto: String) async {
