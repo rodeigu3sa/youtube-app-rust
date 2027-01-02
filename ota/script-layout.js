@@ -22,9 +22,9 @@
     esconderAnunciosCosmeticos: true, // cards patrocinados do feed (vídeo é Vinegar/wBlock)
     esconderComentarios: false,
     esconderRelacionados: false,
-    barraFlutuante: true,       // pill de vidro: Início · Shorts · + · você
-    cabecalhoApp: true,         // logo + mensagens + notificações + busca
-    linhaDeFeeds: true,         // Início · Inscrições · Música · Ao vivo · Podcasts · Mais
+    barraFlutuante: !window.__jaciApp,       // pill de vidro: Início · Shorts · + · você
+    cabecalhoApp: !window.__jaciApp,         // logo + mensagens + notificações + busca
+    linhaDeFeeds: !window.__jaciApp,         // Início · Inscrições · Música · Ao vivo · Podcasts · Mais
     seloDeTeste: true,          // mostra "Jaci ✓" por 2,5 s ao carregar, pra confirmar que rodou
   };
 
@@ -91,7 +91,7 @@
   /* some o chrome nativo da web; quem desenha é este script */
   ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, ytm-header, #header{ display:none!important; }
   [has-pivot-bar="true"] ytm-app{ padding-bottom:0!important; }
-  ytm-app{ padding-top:calc(var(--jaci-topo) + 52px)!important; padding-bottom:calc(96px + var(--jaci-base))!important; }
+  ytm-app{ padding-top:0!important; padding-bottom:0!important; }
   html[data-jaci-rota="assistir"] ytm-app{ padding-top:var(--jaci-topo)!important; padding-bottom:24px!important; }
   html[data-jaci-rota="shorts"] ytm-app{ padding-top:0!important; padding-bottom:0!important; background:#000!important; }
   html[data-jaci-rota="shorts"] body{ background:#000!important; }

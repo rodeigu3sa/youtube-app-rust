@@ -88,7 +88,7 @@ mod testes {
         let manifesto = include_bytes!("../../../ota/manifest.json");
         let assinatura = include_str!("../../../ota/manifest.sig");
         assert!(manifesto_baixado_valido(manifesto, assinatura));
-        assert_eq!(versao_manifesto(manifesto), 8);
+        assert_eq!(versao_manifesto(manifesto), 9);
     }
 
     #[test]

@@ -65,7 +65,9 @@
   XMLHttpRequest.prototype.send=function(){var x=this; if(x.__jaciUrl&&/youtubei\/v1\/(player|next|get_watch)/.test(x.__jaciUrl)){x.addEventListener('readystatechange',function(){if(x.readyState===4){try{var j=JSON.parse(x.responseText);limpar(j);window.__jaciResposta=j;}catch(e){}}});} return xhrSend.apply(this,arguments);};
   setInterval(function(){var b=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,button[aria-label*="Pular"],button[aria-label*="Skip"],.ytm-ad-skip-button'); if(b)b.click(); var ad=document.querySelector('.ad-showing, .ytp-ad-player-overlay, .ytp-ad-module, ytm-ad-slot-renderer'); var v=document.querySelector('video'); if(ad&&v){v.muted=true; if(isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.5){try{v.currentTime=v.duration-0.1;}catch(e){}}}document.querySelectorAll('ytm-ad-slot-renderer,ytm-promoted-video-renderer,ytm-in-feed-ad-layout-renderer,ytm-companion-slot-renderer,.ytp-ad-overlay-container').forEach(function(e){e.remove();});
   document.querySelectorAll('ytm-rich-item-renderer,ytm-video-with-context-renderer').forEach(function(e){if(/Patrocinado|Sponsored/.test(e.textContent||''))e.remove();});
-  },400);
+  try{var mp=document.querySelector('#movie_player'); if(mp&&mp.setPlaybackQualityRange){mp.setPlaybackQualityRange('hd720','hd720'); if(mp.setPlaybackQuality)mp.setPlaybackQuality('hd720');}}catch(e){}
+  document.querySelectorAll('ytm-rich-section-renderer,ytm-shelf-renderer,ytm-item-section-renderer').forEach(function(e){if(/Joguinhos|Playables/.test((e.querySelector('h2,ytm-shelf-header-renderer')||{}).textContent||''))e.remove();});
+  },800);
 
   // Diálogo anti-bloqueador: fecha e retoma
   function vigiarDialogo() {
