@@ -25,7 +25,7 @@
     barraFlutuante: !window.__jaciApp,       // pill de vidro: Início · Shorts · + · você
     cabecalhoApp: !window.__jaciApp,         // logo + mensagens + notificações + busca
     linhaDeFeeds: !window.__jaciApp,         // Início · Inscrições · Música · Ao vivo · Podcasts · Mais
-    seloDeTeste: true,          // mostra "Jaci ✓" por 2,5 s ao carregar, pra confirmar que rodou
+    seloDeTeste: !window.__jaciApp,          // mostra "Jaci ✓" por 2,5 s ao carregar, pra confirmar que rodou
   };
 
   // Rodando numa aba do Safari (não em web app): a barra do Safari ocupa o rodapé,
@@ -92,7 +92,7 @@
   ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, ytm-header, #header{ display:none!important; }
   [has-pivot-bar="true"] ytm-app{ padding-bottom:0!important; }
   ytm-app{ padding-top:0!important; padding-bottom:0!important; }
-  html[data-jaci-rota="assistir"] ytm-app{ padding-top:var(--jaci-topo)!important; padding-bottom:24px!important; }
+  html[data-jaci-rota="assistir"] ytm-app{ padding-top:0!important; padding-bottom:24px!important; }
   html[data-jaci-rota="shorts"] ytm-app{ padding-top:0!important; padding-bottom:0!important; background:#000!important; }
   html[data-jaci-rota="shorts"] body{ background:#000!important; }
 

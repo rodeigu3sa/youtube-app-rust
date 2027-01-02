@@ -4,16 +4,20 @@ import SwiftUI
 struct YouTubeDoAndersonApp: App {
     @StateObject private var downloads = GerenciadorDownloads()
     @State private var urlAtual = ""
-    @State private var logado = false
+    @State private var logado: Bool? = nil
+    @State private var mostrandoBusca = false
+    @State private var termoBusca = ""
+    @State private var inicioCarga = Date()
     @State private var primeiraCarga = true
     private let relogio = Timer.publish(every: 0.8, on: .main, in: .common).autoconnect()
     init() { AtualizadorOTA.verificar() }
-    var emVideo: Bool { urlAtual.contains("/watch") }
-    var emShorts: Bool { urlAtual.contains("/shorts") }
+    var caminho: String { URL(string: urlAtual)?.path ?? "" }
+    var emVideo: Bool { caminho.hasPrefix("/watch") }
+    var emShorts: Bool { caminho.hasPrefix("/shorts") }
     func ir(_ u: String) {
         guard let web = PonteWeb.compartilhada.web, let url = URL(string: u) else { return }
-        if url.host?.hasSuffix("youtube.com") == true, url.host != "music.youtube.com",
-           web.url?.host?.hasSuffix("youtube.com") == true, web.url?.host != "music.youtube.com" {
+        if url.host == "youtube.com" || url.host?.hasSuffix(".youtube.com") == true, url.host != "music.youtube.com",
+           web.url?.host == "youtube.com" || web.url?.host?.hasSuffix(".youtube.com") == true, web.url?.host != "music.youtube.com" {
             let js = "(()=>{const a=document.createElement('a');a.href=\(u.debugDescription);a.style.display='none';document.body.appendChild(a);a.click();a.remove();return true})()"
             web.evaluateJavaScript(js) { v, _ in if (v as? Bool) != true { web.load(URLRequest(url: url)) } }
         } else { web.load(URLRequest(url: url)) }
@@ -25,7 +29,7 @@ struct YouTubeDoAndersonApp: App {
         Button { ir(u) } label: { VStack(spacing: 1) { Image(systemName: i).font(.system(size: 20)); Text(t).font(.system(size: 10, weight: .medium)) }.frame(maxWidth: .infinity, minHeight: 44) }
     }
     @ViewBuilder func chip(_ t: String, _ u: String) -> some View {
-        Button { ir(u) } label: { Text(t).font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(height: 36).background(.thinMaterial, in: Capsule()) }
+        Button { ir(u) } label: { Text(t).foregroundStyle(.primary).font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(height: 36).vidroCapsula() }
     }
     var body: some Scene {
         WindowGroup {
@@ -35,8 +39,8 @@ struct YouTubeDoAndersonApp: App {
                         Button { ir("https://m.youtube.com/") } label: { HStack(spacing: 5) { Image(systemName: "play.rectangle.fill").foregroundStyle(.red).font(.title2); Text("YouTube").font(.headline) } }
                         Spacer()
                         Button { ir("https://music.youtube.com/") } label: { Label("Music", systemImage: "music.note").font(.subheadline.bold()) }
-                        if !logado { Button { ir("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F") } label: { Text("Entrar").font(.subheadline.bold()).padding(.horizontal, 12).frame(height: 32).overlay(Capsule().stroke(.secondary)) } }
-                        Button { ir("https://m.youtube.com/results") } label: { Image(systemName: "magnifyingglass") }
+                        if logado == false { Button { ir("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F") } label: { Text("Entrar").font(.subheadline.bold()).padding(.horizontal, 12).frame(height: 32).overlay(Capsule().stroke(.secondary)) } }
+                        Button { mostrandoBusca = true } label: { Image(systemName: "magnifyingglass") }
                         Button { ir("https://m.youtube.com/feed/notifications") } label: { Image(systemName: "bell") }
                     }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.vertical, 8)
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -64,9 +68,9 @@ struct YouTubeDoAndersonApp: App {
                             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                     }
                 }
-                if emVideo {
+                if emVideo || emShorts {
                     HStack(spacing: 12) {
-                        Button { pip() } label: { Label("Minimizar (PiP)", systemImage: "pip.enter").font(.caption.bold()) }
+                        if emVideo { Button { pip() } label: { Label("Minimizar (PiP)", systemImage: "pip.enter").font(.caption.bold()) } }
                         Spacer()
                         Button { if let web = PonteWeb.compartilhada.web { downloads.pedirOpcoes(da: web) } } label: { Label("Download", systemImage: "arrow.down.circle.fill").font(.caption.bold()) }
                     }.padding(.horizontal, 16).frame(height: 40)
@@ -76,19 +80,20 @@ struct YouTubeDoAndersonApp: App {
                     aba("Shorts", "bolt.fill", "https://m.youtube.com/shorts")
                     aba("Music", "music.note", "https://music.youtube.com/")
                     aba("Você", "person.crop.circle", "https://m.youtube.com/feed/you")
-                }.padding(5).frame(height: 62)
-                .background(emShorts ? AnyShapeStyle(Color.black) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
+                }.padding(5).frame(height: jaci_vidro(1))
+                .vidroCapsula(escuro: emShorts)
                 .foregroundStyle(emShorts ? .white : .primary)
-                .overlay(Capsule().stroke(.white.opacity(0.35))).shadow(radius: 12, y: 4)
+                .overlay(Capsule().stroke(.white.opacity(jaci_vidro(3)))).shadow(radius: jaci_vidro(4), y: jaci_vidro(5))
                 .padding(.horizontal, 24).padding(.vertical, 8)
             }
             .background(emShorts ? Color.black : Color(.systemBackground))
             .onReceive(relogio) { _ in
                 let web = PonteWeb.compartilhada.web
                 urlAtual = web?.url?.absoluteString ?? ""
-                if (web?.estimatedProgress ?? 0) > 0.85 { primeiraCarga = false }
-                web?.evaluateJavaScript("(()=>{try{return !!(window.ytcfg&&(ytcfg.get?ytcfg.get('LOGGED_IN'):ytcfg.data_&&ytcfg.data_.LOGGED_IN))}catch(e){return false}})()") { v, _ in if let b = v as? Bool { logado = b } }
+                if (web?.estimatedProgress ?? 0) > 0.85 || Date().timeIntervalSince(inicioCarga) > 6 { primeiraCarga = false }
+                web?.evaluateJavaScript("(()=>{try{var v=window.ytcfg&&(ytcfg.get?ytcfg.get('LOGGED_IN'):(ytcfg.data_&&ytcfg.data_.LOGGED_IN));return typeof v==='boolean'?v:null}catch(e){return null}})()") { v, _ in if let b = v as? Bool { logado = b } }
             }
+            .alert("Buscar", isPresented: $mostrandoBusca) { TextField("Pesquisar no YouTube", text: $termoBusca); Button("Buscar") { let q = termoBusca.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""; ir("https://m.youtube.com/results?search_query=" + q) }; Button("Cancelar", role: .cancel) {} }
             .sheet(isPresented: $downloads.mostrandoFolha) { FolhaQualidade(gerenciador: downloads, titulo: downloads.tituloAtual) }
             .sheet(item: $downloads.arquivoPronto) { arquivo in
                 ShareLink(item: arquivo) { Label("Salvar / compartilhar", systemImage: "square.and.arrow.up").padding() }.presentationDetents([.medium])
@@ -100,3 +105,13 @@ struct YouTubeDoAndersonApp: App {
     }
 }
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+
+extension View {
+    /// Liquid Glass real do sistema no iOS 26/27; material antes disso.
+    /// Tokens (raio/transparência/borda/sombra) vêm do núcleo Rust.
+    @ViewBuilder func vidroCapsula(escuro: Bool = false) -> some View {
+        if escuro { background(Color.black, in: Capsule()) }
+        else if #available(iOS 26.0, *) { glassEffect(.regular, in: Capsule()) }
+        else { background(.ultraThinMaterial, in: Capsule()) }
+    }
+}

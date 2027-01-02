@@ -42,6 +42,7 @@ uint8_t *jaci_regras_webkit_de(const char *filtros, size_t *tamanho);
 /// URL inicial e user-agent, strings C estáticas.
 const char *jaci_url_inicial(void);
 const char *jaci_user_agent(void);
+double jaci_vidro(int32_t codigo);
 
 #ifdef __cplusplus
 }

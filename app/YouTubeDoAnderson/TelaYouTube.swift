@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import AVFoundation
+import CryptoKit
 
 /// Casca: só hospeda o WKWebView, injeta o script do núcleo Rust e
 /// traduz toque/gesto. Nenhuma regra de layout ou bloqueio mora aqui.
@@ -20,6 +21,7 @@ struct TelaYouTube: UIViewRepresentable {
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .default() // login Google persiste
 
@@ -61,7 +63,7 @@ struct TelaYouTube: UIViewRepresentable {
                 data: Data(bytes: ponteiro, count: tamanhoRegras), encoding: .utf8) ?? "[]"
             jaci_liberar_texto(ponteiro, tamanhoRegras)
             WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "jaci-bloqueio-v7", encodedContentRuleList: json
+                forIdentifier: "jaci-bloqueio-" + SHA256.hash(data: Data(json.utf8)).map { String(format: "%02x", $0) }.joined().prefix(16), encodedContentRuleList: json
             ) { lista, _ in
                 if let lista { web.configuration.userContentController.add(lista) }
                 if web.url == nil, let u = URL(string: String(cString: jaci_url_inicial())) { web.load(URLRequest(url: u)) }
@@ -73,7 +75,7 @@ struct TelaYouTube: UIViewRepresentable {
         web.allowsBackForwardNavigationGestures = true
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.isOpaque = false
-        web.backgroundColor = .black; web.scrollView.backgroundColor = .black
+        web.backgroundColor = .systemBackground; web.scrollView.backgroundColor = .systemBackground
 
         PonteWeb.compartilhada.web = web
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {

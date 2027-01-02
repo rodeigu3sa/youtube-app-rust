@@ -10,6 +10,7 @@ use std::ffi::{c_char, CStr};
 pub mod bloqueio;
 pub mod download;
 pub mod ota;
+pub mod vidro;
 
 /// Script de layout que replica o app iOS (o mesmo do Userscripts v3.1).
 pub const SCRIPT_LAYOUT: &str = include_str!("../script-layout.js");
@@ -324,6 +325,21 @@ pub extern "C" fn jaci_url_inicial() -> *const c_char {
 #[no_mangle]
 pub extern "C" fn jaci_user_agent() -> *const c_char {
     UA_C.as_ptr().cast()
+}
+
+/// Token de vidro por código: 0 raio ilha, 1 altura, 2 transparência,
+/// 3 opacidade borda, 4 raio sombra, 5 sombra Y.
+#[no_mangle]
+pub extern "C" fn jaci_vidro(codigo: i32) -> f64 {
+    match codigo {
+        0 => vidro::RAIO_ILHA,
+        1 => vidro::ALTURA_ILHA,
+        2 => vidro::TRANSPARENCIA,
+        3 => vidro::BORDA_OPACIDADE,
+        4 => vidro::SOMBRA_RAIO,
+        5 => vidro::SOMBRA_Y,
+        _ => 0.0,
+    }
 }
 
 #[cfg(test)]
