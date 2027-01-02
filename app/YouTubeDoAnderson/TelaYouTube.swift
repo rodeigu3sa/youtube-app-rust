@@ -5,19 +5,30 @@ import CryptoKit
 
 /// Casca: só hospeda o WKWebView, injeta o script do núcleo Rust e
 /// traduz toque/gesto. Nenhuma regra de layout ou bloqueio mora aqui.
-/// Ponte pra UI nativa alcançar a webview (download).
-final class PonteWeb {
+/// Ponte pra UI nativa alcançar a webview (download) e mostrar falha.
+final class PonteWeb: ObservableObject {
     static let compartilhada = PonteWeb()
     weak var web: WKWebView?
+    @Published var erroCarga: String?
+    var recarregouAposCrash = false
 }
 
 struct TelaYouTube: UIViewRepresentable {
     func makeCoordinator() -> Coordenador { Coordenador() }
 
     func makeUIView(context: Context) -> WKWebView {
-        // Áudio continua com a tela bloqueada / app em segundo plano.
+        // Áudio em segundo plano: configura a categoria, sem ativar
+        // agora — o WebKit ativa no primeiro play (B25).
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { aviso in
+            // Fim de interrupção (ligação etc.): reafirma a categoria.
+            if let tipo = aviso.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+               tipo == AVAudioSession.InterruptionType.ended.rawValue {
+                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            }
+        }
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
@@ -29,57 +40,78 @@ struct TelaYouTube: UIViewRepresentable {
             source: "window.__jaciApp = true;",
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
 
-        // Script de layout do núcleo Rust, antes da página desenhar.
+        // Snapshot único do OTA antes de montar (B42); a verificação
+        // de atualização só roda depois (onAppear da casca).
+        let pacote = AtualizadorOTA.snapshot()
+
         var tamanho = 0
-        if let bytes = jaci_script_layout(&tamanho), tamanho > 0 {
-            let dados = Data(bytes: bytes, count: tamanho)
-            let fonte = AtualizadorOTA.scriptSalvo("script-layout.js")
-                ?? String(data: dados, encoding: .utf8)
-            if let fonte {
-                let script = WKUserScript(
-                    source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
-                config.userContentController.addUserScript(script)
-            }
+        if let bytes = jaci_script_layout(&tamanho), tamanho > 0,
+           let fonte = pacote.layout
+            ?? String(data: Data(bytes: bytes, count: tamanho), encoding: .utf8) {
+            config.userContentController.addUserScript(WKUserScript(
+                source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         }
 
-        // Script de player do núcleo (anúncio dentro do vídeo).
         var tamanhoPlayer = 0
         if let bytes = jaci_script_player(&tamanhoPlayer), tamanhoPlayer > 0,
-           let fonte = AtualizadorOTA.scriptSalvo("script-player.js")
+           let fonte = pacote.player
             ?? String(data: Data(bytes: bytes, count: tamanhoPlayer), encoding: .utf8) {
             config.userContentController.addUserScript(WKUserScript(
                 source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         }
 
         let web = WKWebView(frame: .zero, configuration: config)
-
-        // Regras content blocker geradas pelo núcleo Rust (adblock-rust).
-        var tamanhoRegras = 0
-        let filtrosOTA = AtualizadorOTA.scriptSalvo("filtros.txt")
-        let ponteiroRegras = filtrosOTA.map { jaci_regras_webkit_de($0, &tamanhoRegras) }
-            ?? jaci_regras_webkit(&tamanhoRegras)
-        if let ponteiro = ponteiroRegras, tamanhoRegras > 0 {
-            let json = String(
-                data: Data(bytes: ponteiro, count: tamanhoRegras), encoding: .utf8) ?? "[]"
-            jaci_liberar_texto(ponteiro, tamanhoRegras)
-            WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "jaci-bloqueio-" + SHA256.hash(data: Data(json.utf8)).map { String(format: "%02x", $0) }.joined().prefix(16), encodedContentRuleList: json
-            ) { lista, _ in
-                if let lista { web.configuration.userContentController.add(lista) }
-                if web.url == nil, let u = URL(string: String(cString: jaci_url_inicial())) { web.load(URLRequest(url: u)) }
-            }
-        }
         web.customUserAgent = String(cString: jaci_user_agent())
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.isOpaque = false
-        web.backgroundColor = .systemBackground; web.scrollView.backgroundColor = .systemBackground
-
+        web.backgroundColor = .systemBackground
+        web.scrollView.backgroundColor = .systemBackground
         PonteWeb.compartilhada.web = web
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            if web.url == nil, let url = URL(string: String(cString: jaci_url_inicial())) { web.load(URLRequest(url: url)) }
+
+        // Regras content blocker geradas pelo núcleo Rust (adblock-rust).
+        // Filtros do OTA alimentam regras E motor (B41).
+        if let filtrosOTA = pacote.filtros {
+            jaci_definir_filtros(filtrosOTA)
+        }
+        var tamanhoRegras = 0
+        let ponteiroRegras = pacote.filtros.map { jaci_regras_webkit_de($0, &tamanhoRegras) }
+            ?? jaci_regras_webkit(&tamanhoRegras)
+        func carregarInicial() {
+            if web.url == nil, let u = URL(string: String(cString: jaci_url_inicial())) {
+                web.load(URLRequest(url: u))
+            }
+        }
+        if let ponteiro = ponteiroRegras, tamanhoRegras > 0 {
+            let json = String(
+                data: Data(bytes: ponteiro, count: tamanhoRegras), encoding: .utf8) ?? "[]"
+            jaci_liberar_texto(ponteiro, tamanhoRegras)
+            let identificador = "jaci-bloqueio-" + SHA256.hash(data: Data(json.utf8))
+                .map { String(format: "%02x", $0) }.joined().prefix(16)
+            let loja = WKContentRuleListStore.default()
+            // Remove listas antigas acumuladas (B64).
+            loja.getAvailableContentRuleListIdentifiers { ids in
+                for id in ids ?? [] where id.hasPrefix("jaci-bloqueio-") && id != identificador {
+                    loja.removeContentRuleList(forIdentifier: id) { _ in }
+                }
+            }
+            // Primeiro load só depois da lista compilar (B64), com
+            // teto de 8 s pra nunca travar a abertura.
+            var carregou = false
+            let carregarUmaVez = {
+                if !carregou { carregou = true; carregarInicial() }
+            }
+            loja.compileContentRuleList(
+                forIdentifier: identificador, encodedContentRuleList: json
+            ) { lista, _ in
+                if let lista { web.configuration.userContentController.add(lista) }
+                carregarUmaVez()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { carregarUmaVez() }
+        } else {
+            carregarInicial()
         }
         return web
     }
@@ -87,12 +119,28 @@ struct TelaYouTube: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {}
 
     final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate {
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction,
-                 windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url { webView.load(URLRequest(url: url)) }
-        return nil
-    }
+        /// Hosts que ficam dentro do app (mesma regra nas duas portas).
+        static func dentroDoApp(_ url: URL) -> Bool {
+            guard let host = url.host else { return false }
+            return ["youtube.com", "youtu.be", "google.com", "googlevideo.com"]
+                .contains { host == $0 || host.hasSuffix("." + $0) }
+        }
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction,
+                     windowFeatures: WKWindowFeatures) -> WKWebView? {
+            // target=_blank passa pela MESMA allowlist (B58): externo
+            // abre no Safari; interno carrega o pedido inteiro
+            // (método/corpo preservados, não só a URL).
+            if let url = navigationAction.request.url {
+                if Self.dentroDoApp(url) {
+                    webView.load(navigationAction.request)
+                } else {
+                    UIApplication.shared.open(url)
+                }
+            }
+            return nil
+        }
 
         func webView(
             _ webView: WKWebView,
@@ -103,21 +151,53 @@ struct TelaYouTube: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            // Bloqueio decidido no núcleo Rust (motor adblock-rust).
-            if jaci_deve_bloquear_url(url.absoluteString, "https://m.youtube.com/") == 1 {
+            // Bloqueio decidido no núcleo Rust (motor adblock-rust),
+            // com a origem real da página.
+            let origem = webView.url?.absoluteString ?? "https://m.youtube.com/"
+            if jaci_deve_bloquear_url(url.absoluteString, origem) == 1 {
                 decisionHandler(.cancel)
                 return
             }
-            // Link externo abre fora; YouTube/Google ficam dentro.
-            let dentro = ["youtube.com", "youtu.be", "google.com", "googlevideo.com"]
-            if navigationAction.navigationType == .linkActivated,
-               let host = url.host,
-               !dentro.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            if navigationAction.navigationType == .linkActivated, !Self.dentroDoApp(url) {
                 UIApplication.shared.open(url)
                 decisionHandler(.cancel)
                 return
             }
             decisionHandler(.allow)
+        }
+
+        // Recuperação de falha (B59): nada de tela branca eterna.
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                     withError error: Error) {
+            let ns = error as NSError
+            // Cancelamento por nova navegação não é falha do usuário.
+            if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
+            PonteWeb.compartilhada.erroCarga =
+                "Não carregou (\(ns.localizedDescription)). Confira a conexão e tente de novo."
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
+                     withError error: Error) {
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
+            PonteWeb.compartilhada.erroCarga =
+                "A página falhou ao carregar (\(ns.localizedDescription))."
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // Crash do processo web: recarrega uma vez; se repetir,
+            // avisa em vez de loopar.
+            if PonteWeb.compartilhada.recarregouAposCrash {
+                PonteWeb.compartilhada.erroCarga = "A página travou duas vezes. Toque em tentar de novo."
+            } else {
+                PonteWeb.compartilhada.recarregouAposCrash = true
+                webView.reload()
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            PonteWeb.compartilhada.recarregouAposCrash = false
+            PonteWeb.compartilhada.erroCarga = nil
         }
     }
 }

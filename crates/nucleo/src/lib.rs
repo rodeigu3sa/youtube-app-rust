@@ -52,25 +52,30 @@ impl Rota {
 /// URL do YouTube Music, aberto dentro do app (pedido do Anderson).
 pub const URL_MUSIC: &str = "https://music.youtube.com/";
 
+/// Segmento exato: `/watch` ou `/watch/...`, nunca `/watchfoo` (B32).
+fn segmento(caminho: &str, base: &str) -> bool {
+    caminho == base || caminho.starts_with(&format!("{base}/"))
+}
+
 pub fn rota_de_caminho(caminho: &str) -> Rota {
     if caminho == "/" || caminho.is_empty() {
         Rota::Inicio
-    } else if caminho.starts_with("/shorts") {
+    } else if segmento(caminho, "/shorts") {
         Rota::Shorts
-    } else if caminho.starts_with("/watch") {
+    } else if segmento(caminho, "/watch") {
         Rota::Assistir
-    } else if caminho.starts_with("/results") {
+    } else if segmento(caminho, "/results") {
         Rota::Busca
     } else if caminho == "/feed/you"
-        || caminho.starts_with("/feed/library")
-        || caminho.starts_with("/feed/history")
+        || segmento(caminho, "/feed/library")
+        || segmento(caminho, "/feed/history")
     {
         Rota::Voce
-    } else if caminho.starts_with("/feed/subscriptions") {
+    } else if segmento(caminho, "/feed/subscriptions") {
         Rota::Inscricoes
-    } else if caminho.starts_with("/feed/notifications") {
+    } else if segmento(caminho, "/feed/notifications") {
         Rota::Notificacoes
-    } else if caminho.starts_with("/podcasts") {
+    } else if segmento(caminho, "/podcasts") {
         Rota::Podcasts
     } else if caminho.starts_with("/@")
         || caminho.starts_with("/channel/")
@@ -78,6 +83,19 @@ pub fn rota_de_caminho(caminho: &str) -> Rota {
         || caminho.starts_with("/user/")
     {
         Rota::Canal
+    } else {
+        Rota::Outra
+    }
+}
+
+/// Rota com host: `/watch` no Music é Music, não vídeo (B32).
+/// É esta a regra que a casca usa (B60) — Swift não reimplementa.
+pub fn rota_de_url(host: &str, caminho: &str) -> Rota {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host == "music.youtube.com" {
+        Rota::Music
+    } else if host == "youtube.com" || host.ends_with(".youtube.com") || host.is_empty() {
+        rota_de_caminho(caminho)
     } else {
         Rota::Outra
     }
@@ -104,33 +122,72 @@ pub fn deve_bloquear(host: &str) -> bool {
         .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
-/// URL inicial do app.
+/// URL inicial do app (fonte única; a string C deriva dela — B61).
+pub static URL_INICIAL_C: &[u8] = b"https://m.youtube.com/\0";
 pub const URL_INICIAL: &str = "https://m.youtube.com/";
 
 /// User-agent de Safari mobile: o YouTube serve a versão móvel completa
-/// e o login Google aceita (webview genérica é recusada no login).
+/// e o UA de Safari reduz a chance de `disallowed_useragent` no login,
+/// mas não garante — a política do Google é por capacidade da webview,
+/// não pelo UA; bloqueio continua possível (B7, fontes 02/01/2027).
+pub static USER_AGENT_C: &[u8] = b"Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1\0";
 pub const USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) \
 AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1";
 
 /* ================= Fronteira C (casca Swift) ================= */
 
 static SCRIPT_C: &[u8] = include_bytes!("../script-layout.js");
-static URL_C: &[u8] = b"https://m.youtube.com/\0";
-static UA_C: &[u8] = b"Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1\0";
 
-/// Código da rota para um caminho (0=início … 9=outra).
+/// Texto C de entrada como String (nulo vira vazio).
+///
+/// # Safety
+/// SAFETY: `ponteiro` nulo ou string C válida terminada em NUL.
+unsafe fn texto_c(ponteiro: *const c_char) -> String {
+    if ponteiro.is_null() {
+        return String::new();
+    }
+    // SAFETY: contrato acima; leitura só, cópia imediata.
+    unsafe { CStr::from_ptr(ponteiro) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Entrega String pra casca (copia e libera com `jaci_liberar_texto`).
+/// Panic na geração vira texto vazio, nunca atravessa a FFI (B62).
+fn entregar_texto(gerar: impl FnOnce() -> String, tamanho: *mut usize) -> *mut u8 {
+    let texto = std::panic::catch_unwind(std::panic::AssertUnwindSafe(gerar)).unwrap_or_default();
+    let mut bytes = texto.into_bytes().into_boxed_slice();
+    if !tamanho.is_null() {
+        // SAFETY: chamador garante ponteiro gravável ou nulo.
+        unsafe { *tamanho = bytes.len() };
+    }
+    let ponteiro = bytes.as_mut_ptr();
+    std::mem::forget(bytes);
+    ponteiro
+}
+
+/// Código da rota para um caminho (0=início … 9=music, 10=outra).
 ///
 /// # Safety
 /// SAFETY: `caminho` deve ser nulo ou apontar para string C válida terminada em NUL.
 #[no_mangle]
 pub unsafe extern "C" fn jaci_rota(caminho: *const c_char) -> i32 {
-    if caminho.is_null() {
-        return Rota::Outra.codigo();
-    }
-    // SAFETY: chamador garante string C válida (contrato acima); leitura só.
-    let texto = unsafe { CStr::from_ptr(caminho) };
-    let texto = texto.to_string_lossy();
-    rota_de_caminho(&texto).codigo()
+    // SAFETY: contrato acima.
+    let texto = unsafe { texto_c(caminho) };
+    std::panic::catch_unwind(|| rota_de_caminho(&texto).codigo())
+        .unwrap_or_else(|_| Rota::Outra.codigo())
+}
+
+/// Código da rota para host+caminho — a casca usa esta (B60).
+///
+/// # Safety
+/// SAFETY: ponteiros nulos ou strings C válidas terminadas em NUL.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_rota_url(host: *const c_char, caminho: *const c_char) -> i32 {
+    // SAFETY: contrato acima.
+    let (host, caminho) = unsafe { (texto_c(host), texto_c(caminho)) };
+    std::panic::catch_unwind(|| rota_de_url(&host, &caminho).codigo())
+        .unwrap_or_else(|_| Rota::Outra.codigo())
 }
 
 /// 1 se o host deve ser bloqueado, 0 caso contrário.
@@ -139,13 +196,9 @@ pub unsafe extern "C" fn jaci_rota(caminho: *const c_char) -> i32 {
 /// SAFETY: `host` deve ser nulo ou apontar para string C válida terminada em NUL.
 #[no_mangle]
 pub unsafe extern "C" fn jaci_deve_bloquear(host: *const c_char) -> i32 {
-    if host.is_null() {
-        return 0;
-    }
-    // SAFETY: chamador garante string C válida (contrato acima); leitura só.
-    let texto = unsafe { CStr::from_ptr(host) };
-    let texto = texto.to_string_lossy();
-    i32::from(deve_bloquear(&texto))
+    // SAFETY: contrato acima.
+    let texto = unsafe { texto_c(host) };
+    std::panic::catch_unwind(|| i32::from(deve_bloquear(&texto))).unwrap_or(0)
 }
 
 /// Script de layout (bytes UTF-8, sem NUL final) e seu tamanho.
@@ -184,16 +237,7 @@ pub unsafe extern "C" fn jaci_script_player(tamanho: *mut usize) -> *const u8 {
 /// SAFETY: `tamanho` deve ser nulo ou apontar para `usize` gravável.
 #[no_mangle]
 pub unsafe extern "C" fn jaci_regras_webkit(tamanho: *mut usize) -> *mut u8 {
-    let mut bytes = bloqueio::regras_webkit_json()
-        .into_bytes()
-        .into_boxed_slice();
-    if !tamanho.is_null() {
-        // SAFETY: chamador garante ponteiro gravável ou nulo (checada acima).
-        unsafe { *tamanho = bytes.len() };
-    }
-    let ponteiro = bytes.as_mut_ptr();
-    std::mem::forget(bytes);
-    ponteiro
+    entregar_texto(bloqueio::regras_webkit_json, tamanho)
 }
 
 /// Libera texto devolvido por `jaci_regras_webkit`.
@@ -219,24 +263,57 @@ pub unsafe extern "C" fn jaci_download_opcoes(
     resposta: *const c_char,
     tamanho: *mut usize,
 ) -> *mut u8 {
-    let texto = if resposta.is_null() {
-        String::new()
-    } else {
-        // SAFETY: chamador garante string C válida (contrato acima).
-        unsafe { CStr::from_ptr(resposta) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    let mut bytes = download::opcoes_json(&texto)
-        .into_bytes()
-        .into_boxed_slice();
-    if !tamanho.is_null() {
-        // SAFETY: chamador garante ponteiro gravável ou nulo (checada acima).
-        unsafe { *tamanho = bytes.len() };
-    }
-    let ponteiro = bytes.as_mut_ptr();
-    std::mem::forget(bytes);
-    ponteiro
+    // SAFETY: contrato acima.
+    let texto = unsafe { texto_c(resposta) };
+    entregar_texto(move || download::opcoes_json(&texto), tamanho)
+}
+
+/// Nome de arquivo seguro do título (regra Rust nos dois caminhos — B17).
+/// Liberar com `jaci_liberar_texto`.
+///
+/// # Safety
+/// SAFETY: `titulo` string C válida ou nulo; `tamanho` nulo ou gravável.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_nome_arquivo(
+    titulo: *const c_char,
+    so_audio: i32,
+    tamanho: *mut usize,
+) -> *mut u8 {
+    // SAFETY: contrato acima.
+    let titulo = unsafe { texto_c(titulo) };
+    entregar_texto(
+        move || download::nome_arquivo(&titulo, so_audio != 0),
+        tamanho,
+    )
+}
+
+/// Motivo honesto de não haver download (B18). Liberar com
+/// `jaci_liberar_texto`.
+///
+/// # Safety
+/// SAFETY: `resposta` string C válida ou nulo; `tamanho` nulo ou gravável.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_motivo_sem_opcoes(
+    resposta: *const c_char,
+    tamanho: *mut usize,
+) -> *mut u8 {
+    // SAFETY: contrato acima.
+    let texto = unsafe { texto_c(resposta) };
+    entregar_texto(
+        move || download::motivo_sem_opcoes(&texto).to_string(),
+        tamanho,
+    )
+}
+
+/// Filtros OTA alimentam também o motor adblock (B41).
+///
+/// # Safety
+/// SAFETY: `filtros` string C válida ou nulo.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_definir_filtros(filtros: *const c_char) {
+    // SAFETY: contrato acima.
+    let texto = unsafe { texto_c(filtros) };
+    let _ = std::panic::catch_unwind(move || bloqueio::definir_filtros(&texto));
 }
 
 /// 1 se o manifesto OTA baixado tem assinatura válida.
@@ -262,7 +339,7 @@ pub unsafe extern "C" fn jaci_ota_valido(
 /// URL base do pacote OTA, string C estática.
 #[no_mangle]
 pub extern "C" fn jaci_url_ota() -> *const c_char {
-    c"https://raw.githubusercontent.com/rodeigu3sa/youtube-app-rust/main/ota/".as_ptr()
+    ota::URL_OTA_C.as_ptr().cast()
 }
 
 /// 1 se a URL deve ser bloqueada pelo motor adblock-rust.
@@ -274,15 +351,16 @@ pub unsafe extern "C" fn jaci_deve_bloquear_url(url: *const c_char, origem: *con
     if url.is_null() {
         return 0;
     }
-    // SAFETY: chamador garante strings C válidas (contrato acima).
-    let url = unsafe { CStr::from_ptr(url) }.to_string_lossy();
-    let origem = if origem.is_null() {
-        std::borrow::Cow::Borrowed("https://m.youtube.com/")
+    // SAFETY: contrato acima.
+    let url = unsafe { texto_c(url) };
+    // SAFETY: idem.
+    let origem = unsafe { texto_c(origem) };
+    let origem = if origem.is_empty() {
+        "https://m.youtube.com/".to_string()
     } else {
-        // SAFETY: idem.
-        unsafe { CStr::from_ptr(origem) }.to_string_lossy()
+        origem
     };
-    i32::from(bloqueio::deve_bloquear_url(&url, &origem))
+    std::panic::catch_unwind(|| i32::from(bloqueio::deve_bloquear_url(&url, &origem))).unwrap_or(0)
 }
 
 /// Regras WebKit a partir de lista de filtros (OTA). Liberar com
@@ -295,36 +373,21 @@ pub unsafe extern "C" fn jaci_regras_webkit_de(
     filtros: *const c_char,
     tamanho: *mut usize,
 ) -> *mut u8 {
-    let texto = if filtros.is_null() {
-        String::new()
-    } else {
-        // SAFETY: chamador garante string C válida (contrato acima).
-        unsafe { CStr::from_ptr(filtros) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    let mut bytes = bloqueio::regras_webkit_de(&texto)
-        .into_bytes()
-        .into_boxed_slice();
-    if !tamanho.is_null() {
-        // SAFETY: chamador garante ponteiro gravável ou nulo (checada acima).
-        unsafe { *tamanho = bytes.len() };
-    }
-    let ponteiro = bytes.as_mut_ptr();
-    std::mem::forget(bytes);
-    ponteiro
+    // SAFETY: contrato acima.
+    let texto = unsafe { texto_c(filtros) };
+    entregar_texto(move || bloqueio::regras_webkit_de(&texto), tamanho)
 }
 
 /// URL inicial, string C estática.
 #[no_mangle]
 pub extern "C" fn jaci_url_inicial() -> *const c_char {
-    URL_C.as_ptr().cast()
+    URL_INICIAL_C.as_ptr().cast()
 }
 
 /// User-agent, string C estática.
 #[no_mangle]
 pub extern "C" fn jaci_user_agent() -> *const c_char {
-    UA_C.as_ptr().cast()
+    USER_AGENT_C.as_ptr().cast()
 }
 
 /// Token de vidro por código: 0 raio ilha, 1 altura, 2 transparência,
@@ -357,6 +420,28 @@ mod testes {
         assert_eq!(rota_de_caminho("/qualquer"), Rota::Outra);
         assert_eq!(Rota::Music.codigo(), 9);
         assert!(URL_MUSIC.contains("music.youtube.com"));
+    }
+
+    #[test]
+    fn rota_segmento_exato_e_host() {
+        assert_eq!(rota_de_caminho("/watchfoo"), Rota::Outra);
+        assert_eq!(rota_de_caminho("/shorts"), Rota::Shorts);
+        assert_eq!(rota_de_url("music.youtube.com", "/watch"), Rota::Music);
+        assert_eq!(rota_de_url("m.youtube.com", "/watch"), Rota::Assistir);
+        assert_eq!(rota_de_url("exemplo.com", "/watch"), Rota::Outra);
+        // Constantes C e &str são a mesma fonte (B61).
+        assert_eq!(
+            &URL_INICIAL_C[..URL_INICIAL_C.len() - 1],
+            URL_INICIAL.as_bytes()
+        );
+        assert_eq!(
+            &USER_AGENT_C[..USER_AGENT_C.len() - 1],
+            USER_AGENT.as_bytes()
+        );
+        assert_eq!(
+            &ota::URL_OTA_C[..ota::URL_OTA_C.len() - 1],
+            ota::URL_OTA.as_bytes()
+        );
     }
 
     #[test]

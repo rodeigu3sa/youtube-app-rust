@@ -13,6 +13,19 @@ mod testes {
     use super::*;
     #[test]
     fn tokens_sao_validos() {
-        assert!(RAIO_ILHA > 0.0 && (0.0..=1.0).contains(&TRANSPARENCIA));
+        // Todos os 6 tokens em faixa sã (B57), raio = metade da altura.
+        let tokens = [
+            RAIO_ILHA,
+            ALTURA_ILHA,
+            TRANSPARENCIA,
+            BORDA_OPACIDADE,
+            SOMBRA_RAIO,
+            SOMBRA_Y,
+        ];
+        assert!(tokens.iter().all(|t| t.is_finite() && *t >= 0.0));
+        assert_eq!(RAIO_ILHA * 2.0, ALTURA_ILHA);
+        assert!((0.0..=1.0).contains(&TRANSPARENCIA));
+        assert!((0.0..=1.0).contains(&BORDA_OPACIDADE));
+        assert!(tokens[1] >= 44.0);
     }
 }

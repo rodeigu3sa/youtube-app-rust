@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube App iOS — Safari Web App (Anderson)
 // @namespace    jaci.local
-// @version      3.1.0
+// @version      3.2.0
 // @description  Replica o layout do app iOS do YouTube (medido das capturas de 01/01/2027) no m.youtube.com. IMPORTANTE: extensão do Safari NÃO roda em web app da Tela de Início — crie o ícone com "Abrir como App Web" DESLIGADO para abrir no Safari, onde Userscripts/Vinegar/wBlock funcionam. Mantém Shorts. Esconde banner "abrir no app", upsell Premium e anúncios cosméticos.
 // @match        *://m.youtube.com/*
 // @match        *://www.youtube.com/*
@@ -54,9 +54,9 @@
   /* ================= Rota atual ================= */
   const rotaDeCaminho = (p) => {
     if (p === '/' || p === '') return 'inicio';
-    if (p.startsWith('/shorts')) return 'shorts';
-    if (p.startsWith('/watch')) return 'assistir';
-    if (p.startsWith('/results')) return 'busca';
+    if (p === '/shorts' || p.startsWith('/shorts/')) return 'shorts';
+    if (p === '/watch' || p.startsWith('/watch/')) return 'assistir';
+    if (p === '/results' || p.startsWith('/results/')) return 'busca';
     if (p === '/feed/you' || p.startsWith('/feed/library') || p.startsWith('/feed/history')) return 'voce';
     if (p.startsWith('/feed/subscriptions')) return 'inscricoes';
     if (p.startsWith('/feed/notifications')) return 'notificacoes';
@@ -75,7 +75,11 @@
   :root{
     --jaci-bg:#ffffff; --jaci-texto:#0f0f0f; --jaci-sec:#606060;
     --jaci-chip:#f2f2f2; --jaci-selecionado:#f2f2f2; --jaci-linha:rgba(0,0,0,.08);
+    /* Vidro JS = variante Safari declarada (B55): altura 62/raio 31
+       espelham os tokens Rust (vidro.rs); transparência .72 é própria
+       do Safari (legibilidade sobre o feed), não o .5 do app. */
     --jaci-vidro:rgba(255,255,255,.72); --jaci-vidro-borda:rgba(0,0,0,.07);
+    --jaci-vidro-altura:62px; --jaci-vidro-raio:31px;
     --jaci-topo:env(safe-area-inset-top,0px); --jaci-base:env(safe-area-inset-bottom,0px);
     --jaci-cabecalho:52px; --jaci-feeds:48px;
   }
@@ -129,8 +133,8 @@
     height:36px; line-height:36px; padding:0 2px; border-radius:18px; }
   #jaci-feeds a.jaci-ativo{ background:var(--jaci-selecionado); padding:0 14px; margin:0 -12px; box-shadow:inset 0 0 0 .5px rgba(0,0,0,.05); }
   html:not([data-jaci-rota="inicio"]):not([data-jaci-rota="inscricoes"]):not([data-jaci-rota="podcasts"]) #jaci-feeds{ display:none!important; }
-  html[data-jaci-rota="inicio"] ytm-app, html[data-jaci-rota="inscricoes"] ytm-app, html[data-jaci-rota="podcasts"] ytm-app{
-    padding-top:calc(var(--jaci-topo) + 52px)!important; } #jaci-feeds{display:none!important}
+  ${window.__jaciApp ? '' : `html[data-jaci-rota="inicio"] ytm-app, html[data-jaci-rota="inscricoes"] ytm-app, html[data-jaci-rota="podcasts"] ytm-app{
+    padding-top:calc(var(--jaci-topo) + 52px)!important; }`} #jaci-feeds{display:none!important}
   /* chips nativos de tópico somem onde a linha de feeds assume; no assistir, viram pill do app */
   html[data-jaci-rota="inicio"] ytm-feed-filter-chip-bar-renderer,
   html[data-jaci-rota="inscricoes"] ytm-feed-filter-chip-bar-renderer{ display:none!important; }
@@ -143,7 +147,7 @@
   /* ---------- barra flutuante de vidro ---------- */
   #jaci-barra{
     position:fixed; z-index:2147483001; left:32px; right:32px;
-    bottom:calc(${respiroRodape} + var(--jaci-base)); height:62px; border-radius:31px;
+    bottom:calc(${respiroRodape} + var(--jaci-base)); height:var(--jaci-vidro-altura); border-radius:var(--jaci-vidro-raio);
     display:flex; align-items:stretch; padding:5px; box-sizing:border-box;
     background:var(--jaci-vidro); border:.5px solid var(--jaci-vidro-borda);
     -webkit-backdrop-filter:blur(26px) saturate(190%); backdrop-filter:blur(26px) saturate(190%);
@@ -199,7 +203,7 @@
 
   /* ---------- assistir ---------- */
   html[data-jaci-rota="assistir"] #player-container-id, html[data-jaci-rota="assistir"] .player-container{
-    position:sticky!important; top:var(--jaci-topo)!important; z-index:60!important; background:#000!important; }
+    position:sticky!important; top:${window.__jaciApp ? '0px' : 'var(--jaci-topo)'}!important; z-index:60!important; background:#000!important; }
   .slim-video-information-title, ytm-slim-video-information-renderer .title{
     font-size:18px!important; line-height:23px!important; font-weight:700!important; letter-spacing:-.2px!important; }
   .slim-owner-bylines, .owner-bylines{ font-size:13px!important; color:var(--jaci-sec)!important; }
@@ -212,8 +216,8 @@
   /* ---------- Shorts: tela cheia, chrome do app por cima ---------- */
   html[data-jaci-rota="shorts"] ytm-shorts-player, html[data-jaci-rota="shorts"] .reel-video-in-sequence{
     height:100dvh!important; background:#000!important; }
-  html[data-jaci-rota="shorts"] .reel-player-overlay-actions{ bottom:calc(104px + var(--jaci-base))!important; right:6px!important; }
-  html[data-jaci-rota="shorts"] .reel-player-overlay-metadata{ bottom:calc(104px + var(--jaci-base))!important; left:12px!important; right:76px!important; }
+  html[data-jaci-rota="shorts"] .reel-player-overlay-actions{ bottom:calc(${window.__jaciApp ? '96px' : '104px'} + var(--jaci-base))!important; right:6px!important; }
+  html[data-jaci-rota="shorts"] .reel-player-overlay-metadata{ bottom:calc(${window.__jaciApp ? '96px' : '104px'} + var(--jaci-base))!important; left:12px!important; right:76px!important; }
   html[data-jaci-rota="shorts"] .reel-player-header{ top:calc(var(--jaci-topo) + 6px)!important; }
 
   /* ---------- você / perfil / canal ---------- */
@@ -283,7 +287,7 @@
     if (!document.body || document.getElementById('jaci-barra')) return;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci OTA v8 ✓');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v13 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);
@@ -339,8 +343,9 @@
         <a href="${ROTAS.shorts}">${icone.shorts}<span>Assistir Shorts</span></a>
         <a href="${ROTAS.aoVivoStudio}">${icone.vivo}<span>Transmitir ao vivo</span></a>
         <p class="jaci-nota">Gravar Short/postagem pela câmera é função do app nativo; na web o envio vai pelo YouTube Studio.</p>`);
-      folha.setAttribute('role','dialog'); folha.setAttribute('aria-modal','true'); folha.setAttribute('aria-label','Criar'); document.body.append(fundo, folha); document.addEventListener('keydown',(e)=>{if(e.key==='Escape')fechar();}); fundo.addEventListener('click',fechar);
+      folha.setAttribute('role','dialog'); folha.setAttribute('aria-modal','true'); folha.setAttribute('aria-label','Criar'); document.body.append(fundo, folha);
       const fechar = () => { folha.classList.remove('jaci-aberta'); fundo.classList.remove('jaci-aberta'); };
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechar(); });
       barra.querySelector('#jaci-criar').addEventListener('click', () => {
         folha.classList.add('jaci-aberta'); fundo.classList.add('jaci-aberta');
       });
@@ -355,8 +360,7 @@
      YouTube: clica no link nativo escondido ou dispara o evento yt-navigate
      que os links dele disparam, com transição e barra de progresso por cima.
      Se o roteador não responder, cai pra navegação normal (nunca fica morto). */
-  const rolagemPorRota = {};
-  let trocando = false;
+  let trocando = false; // scroll: dono único é o script-player (B28)
 
   function mostrarProgresso() {
     let barra = document.getElementById('jaci-progresso');
@@ -369,8 +373,6 @@
     const barra = document.getElementById('jaci-progresso');
     if (barra) { barra.classList.remove('jaci-correndo'); barra.classList.add('jaci-pronto'); }
     trocando = false;
-    const salvo = rolagemPorRota[location.pathname];
-    if (typeof salvo === 'number' && salvo > 0) setTimeout(() => window.scrollTo(0, salvo), 60);
   }
 
   function navegarNativo(href) {
@@ -379,7 +381,6 @@
     if (destino.pathname === location.pathname && destino.search === location.search) {
       window.scrollTo({ top: 0, behavior: 'smooth' }); return;
     }
-    rolagemPorRota[location.pathname] = window.scrollY;
     trocando = true;
     mostrarProgresso();
     document.documentElement.classList.add('jaci-trocando');
@@ -494,7 +495,7 @@
 
   let agendado = 0;
   const agendar = () => {
-    if (agendado) return;
+    if (agendado || document.hidden) return;
     agendado = setTimeout(() => { agendado = 0; aplicarCss(); montarChrome(); ligarChrome(); sincronizar(); const av=document.querySelector('#jaci-avatar img,img#jaci-avatar,.topbar-menu-button-avatar-button img'); const ent=document.querySelector('.jaci-entrar'); if(ent) ent.style.display=(av||avatarSalvo())?'none':''; }, 120);
   };
 
@@ -520,5 +521,7 @@
   history.pushState = function (...args) { const r = empurrar.apply(this, args); agendar(); return r; };
   history.replaceState = function (...args) { const r = substituir.apply(this, args); agendar(); return r; };
 
-  const alvoObs=document.querySelector('ytm-app')||document.body||document.documentElement; new MutationObserver(agendar).observe(alvoObs,{childList:true,subtree:false}); setInterval(agendar,4000);
+  const alvoObs = document.querySelector('ytm-app') || document.body || document.documentElement;
+  new MutationObserver(agendar).observe(alvoObs, { childList: true, subtree: false });
+  if (!window.__jaciApp) setInterval(agendar, 4000); // no app, sem chrome JS pra vigiar (B53)
 })();

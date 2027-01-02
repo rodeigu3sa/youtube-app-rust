@@ -14,6 +14,9 @@ pub const CHAVE_PUBLICA: [u8; 32] = [
 
 /// URL do pacote OTA no repositório público do Anderson.
 pub const URL_OTA: &str = "https://raw.githubusercontent.com/rodeigu3sa/youtube-app-rust/main/ota/";
+/// Mesma URL como string C (fonte única, sem literal duplicado — B61).
+pub static URL_OTA_C: &[u8] =
+    b"https://raw.githubusercontent.com/rodeigu3sa/youtube-app-rust/main/ota/\0";
 
 /// Verifica assinatura Ed25519 do manifesto (64 bytes) com a chave
 /// pública embutida (32 bytes).
@@ -39,13 +42,24 @@ pub fn prefixo_sponsorblock(id_video: &str) -> String {
 }
 
 fn de_hex(texto: &str) -> Option<Vec<u8>> {
-    let texto = texto.trim();
-    if texto.len() % 2 != 0 {
+    // Itera bytes, nunca fatia &str: caractere multibyte na assinatura
+    // vira "inválido", não panic em fronteira de char (B43).
+    let bytes = texto.trim().as_bytes();
+    if bytes.len() % 2 != 0 {
         return None;
     }
-    (0..texto.len())
+    (0..bytes.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&texto[i..i + 2], 16).ok())
+        .map(|i| {
+            let par = [bytes[i], bytes[i + 1]];
+            let digito = |b: u8| match b {
+                b'0'..=b'9' => Some(b - b'0'),
+                b'a'..=b'f' => Some(b - b'a' + 10),
+                b'A'..=b'F' => Some(b - b'A' + 10),
+                _ => None,
+            };
+            Some(digito(par[0])? * 16 + digito(par[1])?)
+        })
         .collect()
 }
 
@@ -88,7 +102,14 @@ mod testes {
         let manifesto = include_bytes!("../../../ota/manifest.json");
         let assinatura = include_str!("../../../ota/manifest.sig");
         assert!(manifesto_baixado_valido(manifesto, assinatura));
-        assert_eq!(versao_manifesto(manifesto), 12);
+        assert_eq!(versao_manifesto(manifesto), 13);
+    }
+
+    #[test]
+    fn assinatura_multibyte_nao_panica() {
+        assert!(!manifesto_baixado_valido(b"{}", "éééé"));
+        assert_eq!(de_hex("0g"), None);
+        assert_eq!(de_hex("0A"), Some(vec![10]));
     }
 
     #[test]
