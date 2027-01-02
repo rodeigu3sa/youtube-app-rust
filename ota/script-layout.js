@@ -495,8 +495,8 @@
 
   let agendado = 0;
   const agendar = () => {
-    clearTimeout(agendado);
-    agendado = setTimeout(() => { aplicarCss(); montarChrome(); ligarChrome(); sincronizar(); }, 120);
+    if (agendado) return;
+    agendado = setTimeout(() => { agendado = 0; aplicarCss(); montarChrome(); ligarChrome(); sincronizar(); }, 120);
   };
 
   // banner "Abrir no app" do Safari nasce da meta apple-itunes-app:

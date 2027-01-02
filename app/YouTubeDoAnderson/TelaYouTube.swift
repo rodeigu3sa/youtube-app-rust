@@ -25,7 +25,7 @@ struct TelaYouTube: UIViewRepresentable {
 
         config.userContentController.addUserScript(WKUserScript(
             source: "window.__jaciApp = true;",
-            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
 
         // Script de layout do núcleo Rust, antes da página desenhar.
         var tamanho = 0
@@ -35,7 +35,7 @@ struct TelaYouTube: UIViewRepresentable {
                 ?? String(data: dados, encoding: .utf8)
             if let fonte {
                 let script = WKUserScript(
-                    source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                    source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
                 config.userContentController.addUserScript(script)
             }
         }
@@ -46,7 +46,7 @@ struct TelaYouTube: UIViewRepresentable {
            let fonte = AtualizadorOTA.scriptSalvo("script-player.js")
             ?? String(data: Data(bytes: bytes, count: tamanhoPlayer), encoding: .utf8) {
             config.userContentController.addUserScript(WKUserScript(
-                source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                source: fonte, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         }
 
         let web = WKWebView(frame: .zero, configuration: config)
