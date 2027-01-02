@@ -82,7 +82,12 @@ struct TelaYouTube: UIViewRepresentable {
             jaci_liberar_texto(ponteiro, tamanhoRegras)
             let identificador = "jaci-bloqueio-" + SHA256.hash(data: Data(json.utf8))
                 .map { String(format: "%02x", $0) }.joined().prefix(16)
-            let loja = WKContentRuleListStore.default()
+            // default() devolve opcional: sem loja, carrega sem
+            // content blocker (motor Rust segue bloqueando).
+            guard let loja = WKContentRuleListStore.default() else {
+                carregarInicial()
+                return web
+            }
             // Remove listas antigas acumuladas (B64).
             loja.getAvailableContentRuleListIdentifiers { ids in
                 for id in ids ?? [] where id.hasPrefix("jaci-bloqueio-") && id != identificador {
