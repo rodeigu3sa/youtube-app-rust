@@ -59,13 +59,14 @@ final class GerenciadorDownloads: ObservableObject {
         let id = URLComponents(url:web.url ?? URL(string:"https://m.youtube.com")!,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="v"})?.value ?? (caminho.hasPrefix("/shorts/") ? String(caminho.dropFirst(8)) : nil)
         guard let id, !id.isEmpty else { aviso="Download indisponível: abra o vídeo e tente de novo."; return }
         let clientes: [[String:Any]] = [
+          ["clientName":"VISION_OS","clientVersion":"1.0","deviceMake":"Apple","deviceModel":"RealityDevice14,1","hl":"pt","gl":"BR"],
           ["clientName":"ANDROID_VR","clientVersion":"1.60.19","androidSdkVersion":32,"deviceMake":"Oculus","deviceModel":"Quest 3","hl":"pt","gl":"BR"],
           ["clientName":"IOS","clientVersion":"19.45.4","deviceMake":"Apple","deviceModel":"iPhone16,2","hl":"pt","gl":"BR"],
           ["clientName":"ANDROID","clientVersion":"19.09.37","androidSdkVersion":30,"hl":"pt","gl":"BR"],
           ["clientName":"TVHTML5_SIMPLY_EMBEDDED_PLAYER","clientVersion":"2.0","hl":"pt","gl":"BR"],
           ["clientName":"WEB_EMBEDDED_PLAYER","clientVersion":"1.20240101.00.00","hl":"pt","gl":"BR"]]
         func tentar(_ i:Int){
-          if i>=clientes.count { Task{@MainActor in self.aviso="Download bloqueado pelo YouTube (SABR/cipher/PO token) em 5 clientes. Sem URL direta — nem áudio liberou."}; return }
+          if i>=clientes.count { Task{@MainActor in self.aviso="Download bloqueado pelo YouTube (SABR/cipher/PO token) em 6 clientes. Sem URL direta — nem áudio liberou."}; return }
           var req=URLRequest(url:URL(string:"https://www.youtube.com/youtubei/v1/player?prettyPrint=false")!)
           req.httpMethod="POST"; req.setValue("application/json",forHTTPHeaderField:"Content-Type")
           req.httpBody=try? JSONSerialization.data(withJSONObject:["context":["client":clientes[i]],"videoId":id,"playbackContext":["contentPlaybackContext":["html5Preference":"HTML5_PREF_WANTS"]],"racyCheckOk":true,"contentCheckOk":true])

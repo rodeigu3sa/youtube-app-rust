@@ -88,3 +88,26 @@
 
 // Não entregar download do vídeo anterior: limpa ao trocar de página.
 document.addEventListener('yt-navigate-start', () => { window.__jaciResposta = null; });
+
+// SponsorBlock (API pública, hash prefixo p/ privacidade — arquitetura
+// open source conhecida, código nosso): pula patrocínio/auto-promo.
+(function(){
+  var atual=null, segmentos=[];
+  function id(){return new URLSearchParams(location.search).get('v');}
+  async function buscar(v){
+    try{
+      var buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));
+      var hex=[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');
+      var r=await fetch('https://sponsor.ajay.app/api/skipSegments/'+hex.slice(0,4)+'?categories=["sponsor","selfpromo","interaction"]');
+      if(!r.ok)return; var lista=await r.json();
+      var item=(lista||[]).find(function(x){return x.videoID===v;});
+      segmentos=item?item.segments.map(function(s){return s.segment;}):[];
+    }catch(e){segmentos=[];}
+  }
+  setInterval(function(){
+    var v=id(); if(v&&v!==atual){atual=v;segmentos=[];buscar(v);}
+    var vid=document.querySelector('video'); if(!vid||!segmentos.length)return;
+    for(var i=0;i<segmentos.length;i++){var s=segmentos[i];
+      if(vid.currentTime>=s[0]&&vid.currentTime<s[1]-0.3){vid.currentTime=s[1];break;}}
+  },500);
+})();
