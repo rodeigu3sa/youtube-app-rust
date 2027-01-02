@@ -13,7 +13,7 @@ struct YouTubeDoAndersonApp: App {
     @State private var logado: Bool? = nil
     @State private var fonteLogin = "aguardando"
     @State private var mostrandoBusca = false
-    @State private var termoBusca = ""
+    @State private var mostrandoCria = false
     @State private var inicioCarga = Date()
     @State private var primeiraCarga = true
     @State private var avisoLogin = false
@@ -76,17 +76,33 @@ struct YouTubeDoAndersonApp: App {
     // aparece quando o da frente fecha (fila, não descarte).
     private var algumaFolha: Bool {
         mostrandoDiag || downloads.mostrandoFolha || downloads.arquivoPronto != nil
+            || mostrandoBusca || mostrandoCria
     }
     // Setters mascarados NÃO apagam a fila: quando o SwiftUI põe
     // false/nil porque outro alerta tomou a frente (get mascarado),
     // o valor guardado continua esperando a vez.
     private var ligacaoFolhaQualidade: Binding<Bool> {
-        Binding(get: { downloads.mostrandoFolha && !mostrandoDiag },
-                set: { if $0 || !mostrandoDiag { downloads.mostrandoFolha = $0 } })
+        Binding(get: {
+                    downloads.mostrandoFolha && !mostrandoDiag
+                        && !mostrandoBusca && !mostrandoCria
+                },
+                set: { if $0 || (!mostrandoDiag && !mostrandoBusca
+                    && !mostrandoCria) { downloads.mostrandoFolha = $0 } })
+    }
+    private var ligacaoBusca: Binding<Bool> {
+        Binding(get: { mostrandoBusca && !mostrandoDiag },
+                set: { if $0 || !mostrandoDiag { mostrandoBusca = $0 } })
+    }
+    private var ligacaoCria: Binding<Bool> {
+        Binding(get: { mostrandoCria && !mostrandoDiag && !mostrandoBusca },
+                set: { if $0 || (!mostrandoDiag && !mostrandoBusca) {
+                    mostrandoCria = $0
+                } })
     }
     private var ligacaoArquivoPronto: Binding<URL?> {
         Binding(get: {
-                    (mostrandoDiag || downloads.mostrandoFolha)
+                    (mostrandoDiag || downloads.mostrandoFolha
+                        || mostrandoBusca || mostrandoCria)
                         ? nil : downloads.arquivoPronto
                 },
                 set: { if $0 != nil || (!mostrandoDiag && !downloads.mostrandoFolha) {
@@ -110,16 +126,6 @@ struct YouTubeDoAndersonApp: App {
                 },
                 set: { if $0 || (ponte.erroCarga == nil && downloads.aviso == nil && !algumaFolha) {
                     avisoLogin = $0
-                } })
-    }
-    private var ligacaoBusca: Binding<Bool> {
-        Binding(get: {
-                    mostrandoBusca && !avisoLogin && ponte.erroCarga == nil
-                        && downloads.aviso == nil && !algumaFolha
-                },
-                set: { if $0 || (!avisoLogin && ponte.erroCarga == nil
-                    && downloads.aviso == nil && !algumaFolha) {
-                    mostrandoBusca = $0
                 } })
     }
 
@@ -318,10 +324,7 @@ struct YouTubeDoAndersonApp: App {
     @ViewBuilder func playerOverlay(tamanho: CGSize) -> some View {
         if ponte.playerCriado, ponte.estadoPlayer != .oculto {
             let mini: Bool = ponte.estadoPlayer == .mini
-            VStack(spacing: 0) {
-                if !mini {
-                    barraSuperiorPlayer
-                }
+            ZStack(alignment: .top) {
                 TelaWeb(chave: PonteWeb.chavePlayer)
                     .frame(
                         width: mini ? CGFloat(jaci_token(Int32(TOKEN_MINI_LARGURA))) : tamanho.width,
@@ -336,14 +339,19 @@ struct YouTubeDoAndersonApp: App {
                         }
                     }
                 if mini {
-                    controlesMini(tamanho: tamanho)
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        controlesMini(tamanho: tamanho)
+                    }
+                } else {
+                    barraSuperiorPlayer
                 }
             }
             .frame(
                 width: mini ? CGFloat(jaci_token(Int32(TOKEN_MINI_LARGURA))) : tamanho.width,
                 height: mini ? CGFloat(jaci_token(Int32(TOKEN_MINI_ALTURA_CARTAO)))
                     : tamanho.height)
-            .background(Color(.systemBackground))
+            .background(mini ? Color(.systemBackground) : Color.black)
             .clipShape(RoundedRectangle(
                 cornerRadius: mini ? CGFloat(jaci_token(Int32(TOKEN_MINI_RAIO))) : 0))
             .shadow(radius: mini ? CGFloat(jaci_token(Int32(TOKEN_MINI_SOMBRA_RAIO))) : 0,
@@ -379,8 +387,12 @@ struct YouTubeDoAndersonApp: App {
                 }
             }
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(.white)
         .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(LinearGradient(
+            colors: [.black.opacity(0.55), .clear],
+            startPoint: .top, endPoint: .bottom))
         .contentShape(Rectangle())
         .gesture(gestoBarraPlayer)
     }
@@ -476,11 +488,13 @@ struct YouTubeDoAndersonApp: App {
     @ViewBuilder private var telaComAlertasEfolhas: some View {
         telaComAlertas
             .sheet(isPresented: $mostrandoDiag) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Diagnóstico").font(.headline)
-                    Text(diagTexto).font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                    Spacer()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Diagnóstico").font(.headline)
+                        Text(diagTexto)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }.padding().presentationDetents([.medium, .large])
             }
             .sheet(isPresented: ligacaoFolhaQualidade) {
@@ -504,17 +518,21 @@ struct YouTubeDoAndersonApp: App {
             } message: {
                 Text("Google pode bloquear login em WKWebView (disallowed_useragent). ASWebAuthenticationSession não compartilha cookies com o app, então não fingimos essa rota. Tente dentro do app; se bloquear, use sem login ou Safari.")
             }
-            .alert("Buscar", isPresented: ligacaoBusca) {
-                TextField("Pesquisar no YouTube", text: $termoBusca)
-                Button("Buscar") {
-                    // Escapa & = + ? # (B30): "rock & roll" inteiro.
-                    let permitidos = CharacterSet.urlQueryAllowed
-                        .subtracting(CharacterSet(charactersIn: "&+=?#"))
-                    let q = termoBusca.addingPercentEncoding(
-                        withAllowedCharacters: permitidos) ?? ""
-                    ir("https://m.youtube.com/results?search_query=" + q)
+            .sheet(isPresented: ligacaoBusca) {
+                FolhaBusca { termo in
+                    mostrandoBusca = false
+                    ir(textoDoNucleo { jaci_url_busca(termo, $0) })
                 }
-                Button("Cancelar", role: .cancel) {}
+            }
+            .sheet(isPresented: ligacaoCria) {
+                FolhaCria(
+                    shorts: { mostrandoCria = false; tocarAba(.shorts) },
+                    enviar: {
+                        mostrandoCria = false
+                        ir("https://m.youtube.com/upload")
+                    },
+                    music: { mostrandoCria = false; tocarAba(.music) })
+                .presentationDetents([.medium])
             }
             .alert("Carga", isPresented: ligacaoErroCarga) {
                 Button("Tentar de novo") {
@@ -596,8 +614,6 @@ struct YouTubeDoAndersonApp: App {
             }
             areaAbas
         }
-        .animation(.easeInOut(duration: jaci_token(Int32(TOKEN_DURACAO_TROCA_ABA))),
-                   value: ponte.abaAtiva)
     }
 
     @ViewBuilder private var barraTopo: some View {
@@ -610,10 +626,6 @@ struct YouTubeDoAndersonApp: App {
                 }.frame(minHeight: 44)
             }.accessibilityLabel("YouTube, início")
             Spacer(minLength: 0)
-            Button { ir("https://music.youtube.com/") } label: {
-                Label("Music", systemImage: "music.note")
-                    .font(.subheadline.bold()).frame(minHeight: 44)
-            }
             if logado == false {
                 Menu {
                     Button("Tentar dentro do app") {
@@ -632,13 +644,13 @@ struct YouTubeDoAndersonApp: App {
                         .overlay(Capsule().stroke(.secondary))
                 }
             }
+            Button { ir("https://m.youtube.com/feed/notifications") } label: {
+                Image(systemName: "bell").frame(width: 44, height: 44)
+            }.accessibilityLabel("Notificações")
             Button { mostrandoBusca = true } label: {
                 Image(systemName: "magnifyingglass")
                     .frame(width: 44, height: 44)
             }.accessibilityLabel("Buscar")
-            Button { ir("https://m.youtube.com/feed/notifications") } label: {
-                Image(systemName: "bell").frame(width: 44, height: 44)
-            }.accessibilityLabel("Notificações")
             Button { mostrandoDiag = true } label: {
                 Image(systemName: "info.circle").frame(width: 44, height: 44)
             }.accessibilityLabel("Diagnóstico")
@@ -735,7 +747,9 @@ struct YouTubeDoAndersonApp: App {
                 abaAtiva: ponte.abaAtiva,
                 recolhida: $ponte.ilhaRecolhida,
                 escuro: emShorts,
-                tocar: tocarAba)
+                avatarURL: ponte.avatarURL,
+                tocar: tocarAba,
+                criar: { mostrandoCria = true })
         }
     }
 
@@ -762,8 +776,8 @@ struct YouTubeDoAndersonApp: App {
         if let webAba = PonteWeb.compartilhada.webAbaAtiva {
             conferirLogin(webAba)
         }
-        // Diagnóstico só coleta com a folha aberta.
-        if mostrandoDiag { coletarDiag(web) }
+        // Diagnóstico coleta só na abertura (tick reescrevia a
+        // folha aberta = duplicado/piscando no vídeo).
     }
 
     /// Login com fonte única (B1/B2/B3/B5): LOGGED_IN do JS manda;
@@ -858,7 +872,8 @@ struct YouTubeDoAndersonApp: App {
             login: \(logado.map { $0 ? "sim" : "não" } ?? "?") via \(fonteLogin)
             rota: \(Self.rotaSemSegredo(urlAtual))
             PiP último: \(ultimoPip)
-            cache abas vivas: \(ponte.chavesCriadas.sorted().joined(separator: ",")) origens=\(ponte.origens)             aba=\(ponte.abaAtiva.rawValue) player=\(ponte.estadoPlayer)             ilhaRecolhida=\(ponte.ilhaRecolhida)
+            cache abas vivas: \(ponte.chavesCriadas.sorted().joined(separator: ","))
+            aba: \(ponte.abaAtiva.rawValue) player: \(ponte.estadoPlayer) ilhaRecolhida: \(ponte.ilhaRecolhida)
             diag JS: \(js)
             """
         }
@@ -966,77 +981,49 @@ extension View {
     }
 }
 
-/// Ilha flutuante em overlay (recolher não redimensiona a
-/// webview): expandida com círculo que desliza entre abas;
-/// recolhida vira só o círculo da aba atual, toque expande.
+/// Ilha flutuante régua oficial (quadro 130s do vídeo):
+/// ~340×58pt embaixo, ícones Início/Shorts/+/avatar sem rótulo.
+/// UMA view persistente de tamanho FIXO: branch if/else com
+/// glassEffect próprio + matchedGeometry explodia tela inteira
+/// ao recolher (vídeo 09:35). Recolhida anima só a largura
+/// 340->58 e some com os ícones não-selecionados, um só vidro.
 struct IlhaAbas: View {
     let abaAtiva: AbaApp
     @Binding var recolhida: Bool
     let escuro: Bool
+    let avatarURL: URL?
     let tocar: (AbaApp) -> Void
+    let criar: () -> Void
     @Namespace private var ilhaNS
 
+    private var largura: CGFloat {
+        recolhida
+            ? CGFloat(jaci_token(Int32(TOKEN_ILHA_RECOLHIDA_LADO)))
+            : CGFloat(jaci_token(Int32(TOKEN_ILHA_LARGURA_MAXIMA)))
+    }
+    private var altura: CGFloat {
+        CGFloat(jaci_token(Int32(TOKEN_VIDRO_ALTURA_ILHA)))
+    }
+
     var body: some View {
-        Group {
-            if recolhida {
-                circuloRecolhido
-            } else {
-                barraExpandida
+        HStack(spacing: 0) {
+            item(.inicio, "Início", "house.fill")
+            item(.shorts, "Shorts", "bolt.fill")
+            if !recolhida {
+                Button { criar() } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: CGFloat(
+                            jaci_token(Int32(TOKEN_ILHA_ICONE_OFICIAL)))))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Criar")
             }
+            itemVoce
         }
-        .foregroundStyle(escuro ? .white : .primary)
-        .scaleEffect(recolhida
-            ? CGFloat(jaci_token(Int32(TOKEN_VIDRO_ESCALA_RECOLHIDA))) : 1,
-            anchor: .leading)
-        .padding(.bottom, CGFloat(jaci_token(Int32(TOKEN_ILHA_MARGEM_BOTTOM))))
-        .animation(springLiquidIlha(recolhida: recolhida), value: recolhida)
-        .animation(springIlha(), value: abaAtiva)
-    }
-
-    @ViewBuilder private var circuloRecolhido: some View {
-        Button {
-            withAnimation(springLiquidIlha(recolhida: false)) {
-                recolhida = false
-            }
-        } label: {
-            ZStack {
-                // Círculo da aba desliza (matchedGeometry) da
-                // ilha expandida pra recolhida; no escuro é
-                // branco com sombra, ícone preto por cima.
-                Circle()
-                    .fill(escuro ? Color.white : Color.primary.opacity(0.08))
-                    .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
-                    .shadow(radius: escuro ? CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_ESCURO)))
-                        : CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_CLARO))),
-                    y: CGFloat(jaci_token(Int32(TOKEN_ILHA_SOMBRA_CIRCULO_Y))))
-                Image(systemName: icone(abaAtiva))
-                    .font(.system(size: CGFloat(jaci_token(Int32(TOKEN_ILHA_ICONE)))))
-                    .foregroundStyle(escuro ? Color.black : Color.primary)
-            }
-            .frame(width: CGFloat(jaci_token(Int32(TOKEN_ILHA_CIRCULO_LADO))),
-                   height: CGFloat(jaci_token(Int32(TOKEN_ILHA_CIRCULO_LADO))))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Expandir barra de abas")
-        .padding(CGFloat(jaci_token(Int32(TOKEN_ILHA_PADDING))))
-        .vidroCapsula(escuro: escuro,
-                      raio: jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA)))
-        .shadow(radius: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_RAIO))),
-                y: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_Y))))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, CGFloat(jaci_token(Int32(TOKEN_ILHA_MARGEM_HORIZONTAL))))
-    }
-
-    @ViewBuilder private var barraExpandida: some View {
-        HStack {
-            aba(.inicio, "Início", "house.fill")
-            aba(.shorts, "Shorts", "bolt.fill")
-            aba(.music, "Music", "music.note")
-            aba(.voce, "Você", "person.crop.circle")
-        }
-        .padding(CGFloat(jaci_token(Int32(TOKEN_ILHA_PADDING))))
-        .frame(minHeight: max(CGFloat(jaci_token(Int32(TOKEN_TOQUE_ALTURA_MINIMA))),
-                              CGFloat(jaci_token(Int32(TOKEN_VIDRO_ALTURA_ILHA)))))
+        .padding(.horizontal, CGFloat(jaci_token(Int32(TOKEN_ILHA_PADDING))))
+        .frame(width: largura, height: altura)
+        .clipped()
         .vidroCapsula(escuro: escuro,
                       raio: jaci_token(Int32(TOKEN_VIDRO_RAIO_ILHA)))
         .overlay(
@@ -1047,37 +1034,195 @@ struct IlhaAbas: View {
         )
         .shadow(radius: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_RAIO))),
                 y: CGFloat(jaci_token(Int32(TOKEN_VIDRO_SOMBRA_Y))))
-        .padding(.horizontal, CGFloat(jaci_token(Int32(TOKEN_ILHA_MARGEM_HORIZONTAL))))
+        .foregroundStyle(escuro ? .white : .primary)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .offset(x: recolhida
+            ? -(CGFloat(jaci_token(Int32(TOKEN_ILHA_LARGURA_MAXIMA)))
+                - CGFloat(jaci_token(Int32(TOKEN_ILHA_RECOLHIDA_LADO)))) / 2
+            : 0)
+        .padding(.bottom, CGFloat(jaci_token(Int32(TOKEN_ILHA_MARGEM_BOTTOM))))
+        .animation(springLiquidIlha(recolhida: recolhida), value: recolhida)
+        .animation(springIlha(), value: abaAtiva)
     }
 
-    @ViewBuilder func aba(_ aba: AbaApp, _ t: String, _ i: String) -> some View {
-        let selecionada: Bool = abaAtiva == aba
-        Button { tocar(aba) } label: {
-            ZStack {
-                if selecionada {
-                    Capsule()
-                        .fill(Color.primary.opacity(escuro
-                        ? jaci_token(Int32(TOKEN_ILHA_SELECIONADO_ESCURO))
-                        : jaci_token(Int32(TOKEN_ILHA_SELECIONADO_CLARO))))
-                        .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
+    @ViewBuilder private func item(
+        _ aba: AbaApp, _ rotulo: String, _ icone: String) -> some View {
+        if !recolhida || abaAtiva == aba {
+            Button {
+                // Recolhida: toque só expande, nunca volta à raiz.
+                if recolhida {
+                    withAnimation(springLiquidIlha(recolhida: false)) {
+                        recolhida = false
+                    }
+                } else {
+                    tocar(aba)
                 }
-                VStack(spacing: 1) {
-                    Image(systemName: i).font(.system(size: CGFloat(jaci_token(Int32(TOKEN_ILHA_ICONE)))))
-                    Text(t).font(.system(size: 10, weight: .medium))
+            } label: {
+                ZStack {
+                    if abaAtiva == aba, !recolhida {
+                        Capsule()
+                            .fill((escuro ? Color.white : Color.primary).opacity(escuro
+                                ? jaci_token(Int32(TOKEN_ILHA_SELECIONADO_ESCURO))
+                                : jaci_token(Int32(TOKEN_ILHA_SELECIONADO_CLARO))))
+                            .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
+                    }
+                    Image(systemName: icone)
+                        .font(.system(size: CGFloat(
+                            jaci_token(Int32(TOKEN_ILHA_ICONE_OFICIAL)))))
                 }
-            }.frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(rotulo)
+            .accessibilityAddTraits(abaAtiva == aba ? .isSelected : [])
+        }
+    }
+
+    @ViewBuilder private var itemVoce: some View {
+        if !recolhida || abaAtiva == .voce || abaAtiva == .music {
+            Button {
+                if recolhida {
+                    withAnimation(springLiquidIlha(recolhida: false)) {
+                        recolhida = false
+                    }
+                } else {
+                    tocar(.voce)
+                }
+            } label: {
+                ZStack {
+                    if abaAtiva == .voce, !recolhida {
+                        Capsule()
+                            .fill((escuro ? Color.white : Color.primary).opacity(escuro
+                                ? jaci_token(Int32(TOKEN_ILHA_SELECIONADO_ESCURO))
+                                : jaci_token(Int32(TOKEN_ILHA_SELECIONADO_CLARO))))
+                            .matchedGeometryEffect(id: "circulo-aba", in: ilhaNS)
+                    }
+                    if let avatarURL {
+                        AsyncImage(url: avatarURL) { imagem in
+                            imagem.resizable().scaledToFill()
+                        } placeholder: {
+                            Image(systemName: "person.crop.circle")
+                        }
+                        .frame(width: 27, height: 27)
+                        .clipShape(Circle())
+                    } else {
+                        Image(systemName: "person.crop.circle")
+                            .font(.system(size: CGFloat(
+                                jaci_token(Int32(TOKEN_ILHA_ICONE_OFICIAL)))))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Você")
+            .accessibilityAddTraits(abaAtiva == .voce ? .isSelected : [])
+        }
+    }
+}
+
+/// Busca nativa (régua oficial): campo no topo com foco,
+/// sugestões ao digitar (parse no Rust), toque busca.
+/// Substitui o alerta Buscar/Cancelar do vídeo.
+struct FolhaBusca: View {
+    let buscar: (String) -> Void
+    @State private var termo = ""
+    @State private var sugestoes: [String] = []
+    @FocusState private var focado: Bool
+    @Environment(\.dismiss) private var fechar
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if sugestoes.isEmpty {
+                    Text("Digite pra ver sugestões")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(sugestoes, id: \.self) { sugestao in
+                    Button {
+                        buscar(sugestao)
+                    } label: {
+                        Label(sugestao, systemImage: "magnifyingglass")
+                            .foregroundStyle(.primary)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Buscar")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar") { fechar() }
+                }
+            }
+            .searchable(text: $termo, placement: .navigationBarDrawer(
+                displayMode: .always), prompt: "Pesquisar no YouTube")
+            .searchFocused($focado)
+            .onSubmit(of: .search) {
+                if !termo.trimmingCharacters(in: .whitespaces).isEmpty {
+                    buscar(termo)
+                }
+            }
+            .onChange(of: termo) { _, novo in
+                Task { await carregarSugestoes(novo) }
+            }
+            .task {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                focado = true
+            }
+        }
+    }
+
+    private func carregarSugestoes(_ texto: String) async {
+        let limpo = texto.trimmingCharacters(in: .whitespaces)
+        guard limpo.count >= 2 else { sugestoes = []; return }
+        var componentes = URLComponents()
+        componentes.scheme = "https"
+        componentes.host = "suggestqueries.google.com"
+        componentes.path = "/complete/search"
+        componentes.queryItems = [
+            URLQueryItem(name: "client", value: "youtube"),
+            URLQueryItem(name: "ds", value: "yt"),
+            URLQueryItem(name: "q", value: limpo),
+        ]
+        guard let url = componentes.url,
+              let (dados, resposta) = try? await URLSession.shared.data(from: url),
+              (resposta as? HTTPURLResponse)?.statusCode == 200,
+              termo.trimmingCharacters(in: .whitespaces) == limpo
+        else { return }
+        let bruto = String(data: dados, encoding: .utf8) ?? ""
+        let linhas = textoDoNucleo { jaci_sugestoes_busca(bruto, $0) }
+        sugestoes = linhas.split(separator: "\n").map(String.init)
+    }
+}
+
+/// Folha do + (Criar), régua oficial.
+struct FolhaCria: View {
+    let shorts: () -> Void
+    let enviar: () -> Void
+    let music: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Criar").font(.headline).padding(.bottom, 8)
+            linha("bolt.fill", "Criar um Short", shorts)
+            linha("arrow.up.circle", "Enviar um vídeo", enviar)
+            linha("music.note", "YouTube Music", music)
+            Spacer()
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func linha(
+        _ icone: String, _ rotulo: String,
+        _ acao: @escaping () -> Void) -> some View {
+        Button(action: acao) {
+            Label(rotulo, systemImage: icone)
+                .font(.body)
+                .frame(maxWidth: .infinity, minHeight: 44,
+                       alignment: .leading)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(t)
-        .accessibilityAddTraits(selecionada ? .isSelected : [])
-    }
-
-    func icone(_ aba: AbaApp) -> String {
-        switch aba {
-        case .inicio: return "house.fill"
-        case .shorts: return "bolt.fill"
-        case .music: return "music.note"
-        case .voce: return "person.crop.circle"
-        }
+        .foregroundStyle(.primary)
     }
 }

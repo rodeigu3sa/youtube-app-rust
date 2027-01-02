@@ -69,7 +69,8 @@ final class GerenciadorDownloads: ObservableObject {
     /// outro vídeo (transição SPA) é descartado, não baixado.
     private var geracaoOpcoes = 0
     private var videoIdOpcoes: String?
-    private var tarefasAtivas: [URLSessionDownloadTask] = []
+    /// Opções da página (WEB, 403 sem PO): só fallback do InnerTube.
+    private var opcoesPagina: [OpcaoDownload] = []
     private var tarefaAtual: Task<Void, Never>?
     private var exportacaoAtual: AVAssetExportSession?
     private var canceladoPeloUsuario = false
@@ -181,7 +182,6 @@ final class GerenciadorDownloads: ObservableObject {
     /// Cancela download/export em andamento (botão na UI).
     func cancelarDownload() {
         canceladoPeloUsuario = true
-        tarefasAtivas.forEach { $0.cancel() }
         exportacaoAtual?.cancelExport()
         tarefaAtual?.cancel()
     }
@@ -237,17 +237,21 @@ final class GerenciadorDownloads: ObservableObject {
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             self.ultimoMotivo = textoDoNucleo { jaci_motivo_sem_opcoes(respostaTexto, $0) }
             let json = textoDoNucleo { jaci_download_opcoes(respostaTexto, $0) }
-            self.opcoes = (try? JSONDecoder().decode(
+            // InnerTube VISIONOS primeiro: URL da página (WEB) sem
+            // PO token responde 403 no googlevideo (vídeo 09:35,
+            // só 360p). Página vira fallback se a cadeia falhar.
+            self.opcoesPagina = (try? JSONDecoder().decode(
                 [OpcaoDownload].self, from: Data(json.utf8))) ?? []
-            if self.opcoes.isEmpty, let web {
+            if let web {
                 self.tentarInnerTube(
                     da: web, chave: pacote["chave"] as? String ?? "",
                     geracao: geracao, videoId: self.videoIdOpcoes)
-            } else if self.opcoes.isEmpty {
+            } else if self.opcoesPagina.isEmpty {
                 self.buscandoOpcoes = false
                 self.aviso = "Não consegui ler o vídeo atual. Tente de novo."
             } else {
                 self.buscandoOpcoes = false
+                self.opcoes = self.opcoesPagina
                 self.mostrandoFolha = true
             }
         }
@@ -281,6 +285,11 @@ final class GerenciadorDownloads: ObservableObject {
             }
             if i >= clientes.count {
                 buscandoOpcoes = false
+                if !opcoesPagina.isEmpty {
+                    opcoes = opcoesPagina
+                    mostrandoFolha = true
+                    return
+                }
                 let motivo = ultimoMotivo.isEmpty ? "sem URL direta" : ultimoMotivo
                 aviso = "Download bloqueado neste vídeo: \(motivo). "
                     + "A rota de download não usa seu login do app, então vídeo "
@@ -389,106 +398,128 @@ final class GerenciadorDownloads: ObservableObject {
         }
     }
 
-    /// Baixa um arquivo com progresso real, HTTP/redirect/conteúdo
-    /// checados (B14/B15). Devolve cópia estável registrada pra
-    /// cleanup (o temporário do sistema some no fim da completion).
+    /// Baixa em pedaços Range com identidade do cliente
+    /// (UA iPhone do núcleo + Referer): pedido pelado de arquivo
+    /// inteiro tomava 403 do googlevideo (vídeo 09:35). Progresso
+    /// real por byte, host/mime/conteúdo conferidos (B14/B15).
     private func baixarArquivo(
         _ url: URL, extensao: String, aoProgredir: @escaping (Double) -> Void
     ) async throws -> URL {
-        var pedido = URLRequest(url: url)
-        pedido.timeoutInterval = jaci_token(Int32(TOKEN_TIMEOUT_DOWNLOAD_PEDIDO_S))
-        // Caixa local desta tarefa (vídeo e áudio em paralelo não
-        // se misturam): a completion roda fora da MainActor e só
-        // toca FileManager + a continuação guardada aqui.
-        final class Caixa: @unchecked Sendable {
-            var continuacao: CheckedContinuation<URL, Error>?
-        }
-        let caixa = Caixa()
-        let tarefa = sessao.downloadTask(with: pedido) { temporario, resposta, erro in
-            Self.concluirDownload(
-                caixa.continuacao, temporario: temporario,
-                resposta: resposta, erro: erro, extensao: extensao)
-        }
-        let observacao = tarefa.progress.observe(\.fractionCompleted) { progresso, _ in
-            aoProgredir(progresso.fractionCompleted)
-        }
-        tarefasAtivas.append(tarefa)
-        defer {
-            observacao.invalidate()
-            tarefasAtivas.removeAll { $0 === tarefa }
-        }
-        let copia: URL = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuacao in
-                caixa.continuacao = continuacao
-                tarefa.resume()
-            }
-        } onCancel: {
-            tarefa.cancel()
-        }
-        temporarios.insert(copia)
-        if Task.isCancelled || canceladoPeloUsuario {
-            try? FileManager.default.removeItem(at: copia)
-            temporarios.remove(copia)
-            throw CancellationError()
-        }
-        return copia
-    }
-
-    /// Validação final do download (fora da MainActor): status,
-    /// redirect final no googlevideo, mime de mídia, tamanho
-    /// completo e assinatura do conteúdo antes de entregar.
-    nonisolated private static func concluirDownload(
-        _ continuacao: CheckedContinuation<URL, Error>?,
-        temporario: URL?, resposta: URLResponse?, erro: Error?, extensao: String
-    ) {
-        guard let continuacao else { return }
-        if let erro {
-            continuacao.resume(throwing: erro)
-            return
-        }
-        let http = resposta as? HTTPURLResponse
-        let status = http?.statusCode ?? 0
-        guard (200..<300).contains(status), let temporario else {
-            continuacao.resume(throwing: NSError(
-                domain: "download", code: status,
-                userInfo: [NSLocalizedDescriptionKey:
-                    "servidor respondeu \(status) (SABR/PO pode ter barrado)"]))
-            return
-        }
-        let hostFinal = http?.url?.host ?? ""
-        guard http?.url?.scheme == "https",
-              hostFinal == "googlevideo.com" || hostFinal.hasSuffix(".googlevideo.com"),
-              http?.mimeType != "text/html", http?.mimeType != "application/json"
-        else {
-            continuacao.resume(throwing: NSError(domain: "download", code: 7, userInfo: [
-                NSLocalizedDescriptionKey:
-                    "resposta final não é mídia do googlevideo (redirect/erro)"]))
-            return
-        }
-        let copia = FileManager.default.temporaryDirectory
+        let destino = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
-        do {
-            try FileManager.default.copyItem(at: temporario, to: copia)
-            let tamanho = (try? copia.resourceValues(forKeys: [.fileSizeKey]))?
-                .fileSize ?? 0
-            let esperado = http?.expectedContentLength ?? -1
-            guard tamanho > 0, esperado <= 0 || Int64(tamanho) == esperado else {
-                try? FileManager.default.removeItem(at: copia)
-                continuacao.resume(throwing: NSError(domain: "download", code: 8,
-                    userInfo: [NSLocalizedDescriptionKey: "download incompleto"]))
-                return
-            }
-            guard conteudoValido(copia, extensao: extensao) else {
-                try? FileManager.default.removeItem(at: copia)
-                continuacao.resume(throwing: NSError(domain: "download", code: 9,
-                    userInfo: [NSLocalizedDescriptionKey:
-                        "conteúdo baixado não é a mídia esperada"]))
-                return
-            }
-            continuacao.resume(returning: copia)
-        } catch {
-            continuacao.resume(throwing: error)
+        FileManager.default.createFile(atPath: destino.path, contents: nil)
+        let escrita = try FileHandle(forWritingTo: destino)
+        var concluido = false
+        defer {
+            try? escrita.close()
+            if !concluido { try? FileManager.default.removeItem(at: destino) }
         }
+        let pedaco: Int64 = 10 * 1024 * 1024
+        var baixado: Int64 = 0
+        var total: Int64 = -1
+        while total < 0 || baixado < total {
+            if Task.isCancelled || canceladoPeloUsuario {
+                try? FileManager.default.removeItem(at: destino)
+                throw CancellationError()
+            }
+            var pedido = URLRequest(url: url)
+            pedido.timeoutInterval = jaci_token(Int32(TOKEN_TIMEOUT_DOWNLOAD_PEDIDO_S))
+            pedido.setValue(String(cString: jaci_user_agent()),
+                            forHTTPHeaderField: "User-Agent")
+            pedido.setValue("https://m.youtube.com/",
+                            forHTTPHeaderField: "Referer")
+            pedido.setValue("https://m.youtube.com",
+                            forHTTPHeaderField: "Origin")
+            let fimPedaco = total > 0 ? min(baixado + pedaco - 1, total - 1)
+                : baixado + pedaco - 1
+            pedido.setValue("bytes=\(baixado)-\(fimPedaco)",
+                            forHTTPHeaderField: "Range")
+            // download(for:) grava em disco: 200 inteiro (Range
+            // ignorado) não carrega GB na RAM (jetsam).
+            let (temporario, resposta) = try await sessao.download(for: pedido)
+            defer { try? FileManager.default.removeItem(at: temporario) }
+            let tamanhoPedaco = Int64(
+                (try? temporario.resourceValues(forKeys: [.fileSizeKey]))?
+                    .fileSize ?? 0)
+            let http = resposta as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            let hostFinal = http?.url?.host ?? ""
+            // 416 só é fim se já temos o total inteiro.
+            if status == 416, total > 0, baixado == total { break }
+            guard [200, 206].contains(status),
+                  http?.url?.scheme == "https",
+                  hostFinal == "googlevideo.com"
+                    || hostFinal.hasSuffix(".googlevideo.com"),
+                  http?.mimeType != "text/html",
+                  http?.mimeType != "application/json"
+            else {
+                try? FileManager.default.removeItem(at: destino)
+                throw NSError(domain: "download", code: status, userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "servidor respondeu \(status) (SABR/PO pode ter barrado)"])
+            }
+            // Content-Range conferido: início tem que ser o pedido.
+            if status == 206,
+               let faixa = http?.value(forHTTPHeaderField: "Content-Range") {
+                let numeros = faixa.split(whereSeparator: {
+                    !$0.isNumber
+                }).compactMap { Int64($0) }
+                guard numeros.first == baixado else {
+                    throw NSError(domain: "download", code: 10, userInfo: [
+                        NSLocalizedDescriptionKey: "faixa de download divergente"])
+                }
+                // Sem total no Content-Range não dá pra provar
+                // completude: truncado não passa como completo.
+                guard numeros.count >= 3 else {
+                    throw NSError(domain: "download", code: 11, userInfo: [
+                        NSLocalizedDescriptionKey: "servidor não informou o tamanho"])
+                }
+                if total < 0 { total = numeros[2] }
+                guard total == numeros[2],
+                      numeros.count < 2
+                        || numeros[1] == baixado + tamanhoPedaco - 1
+                else {
+                    throw NSError(domain: "download", code: 10, userInfo: [
+                        NSLocalizedDescriptionKey: "faixa de download divergente"])
+                }
+            }
+            if status == 200, baixado > 0 {
+                // Servidor ignorou Range e mandou inteiro: recomeça
+                // o arquivo em vez de anexar e corromper.
+                try escrita.truncate(atOffset: 0)
+                try escrita.seek(toOffset: 0)
+                baixado = 0
+                total = tamanhoPedaco
+            } else if total < 0, status == 200 {
+                total = tamanhoPedaco
+            }
+            guard tamanhoPedaco > 0 else {
+                throw NSError(domain: "download", code: 8, userInfo: [
+                    NSLocalizedDescriptionKey: "download incompleto"])
+            }
+            let leitura = try FileHandle(forReadingFrom: temporario)
+            while let bloco = try leitura.read(upToCount: 1024 * 1024),
+                  !bloco.isEmpty {
+                try escrita.write(contentsOf: bloco)
+            }
+            try leitura.close()
+            baixado += tamanhoPedaco
+            if total > 0 {
+                aoProgredir(min(1, Double(baixado) / Double(total)))
+            }
+            if status == 200 { break }
+        }
+        try escrita.close()
+        guard baixado > 0, total > 0, baixado == total,
+              Self.conteudoValido(destino, extensao: extensao)
+        else {
+            try? FileManager.default.removeItem(at: destino)
+            throw NSError(domain: "download", code: 8, userInfo: [
+                NSLocalizedDescriptionKey: "download incompleto ou inválido"])
+        }
+        concluido = true
+        temporarios.insert(destino)
+        return destino
     }
 
     private func finalizarSucesso(_ destino: URL, geracao: Int) {

@@ -1,7 +1,7 @@
 # YouTube do Anderson — app próprio em Rust
 
 App iOS próprio: janela sem barra de navegador, layout idêntico ao app
-do YouTube (scripts embutidos = pacote OTA v19), Shorts mantido,
+do YouTube (scripts embutidos = pacote OTA v20), Shorts mantido,
 bloqueio de anúncio/rastreio, Music/Você em abas vivas, miniplayer
 arrastável, PiP e download nativo.
 
@@ -72,7 +72,7 @@ manifesto+assinatura pra revalidar a cada abertura, e vale na
 próxima abertura. Circuit-breaker: bloqueia depois de 3 aberturas
 sem confirmação de saúde (a 3ª ainda usa) ou 2 falhas seguidas,
 voltando pra anterior/embutida. Versão embutida, selo/diag dos
-scripts e manifesto são a mesma (v19, teste de hash embutido=OTA
+scripts e manifesto são a mesma (v20, teste de hash embutido=OTA
 no gate).
 
 ## Build (sem Mac)

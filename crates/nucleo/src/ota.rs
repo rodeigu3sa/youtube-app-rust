@@ -7,10 +7,10 @@ use crate::vidro::token;
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 
-/// Versão dos scripts embutidos neste binário (= pacote OTA v19).
+/// Versão dos scripts embutidos neste binário (= pacote OTA v20).
 /// Fonte única: casca (versaoEmbutida), selo/diag JS e manifesto
 /// do repositório têm que bater com este número (teste abaixo).
-pub const VERSAO_EMBUTIDA: i32 = 19;
+pub const VERSAO_EMBUTIDA: i32 = 20;
 
 /// Chave pública OTA embutida (privada fora do repositório, com a Jaci).
 pub const CHAVE_PUBLICA: [u8; 32] = [

@@ -29,8 +29,8 @@
 //! transparência 0,5: é a opacidade CSS do fundo claro da barra
 //! de vidro no script-layout, injetada pela casca como
 //! `transparenciaJS` (fallback do Safari avulso é o mesmo 0,72).
-pub const RAIO_ILHA: f64 = 31.0;
-pub const ALTURA_ILHA: f64 = 62.0;
+pub const RAIO_ILHA: f64 = 29.0;
+pub const ALTURA_ILHA: f64 = 58.0;
 pub const TRANSPARENCIA: f64 = 0.5; // slider iOS 27: 0 claro, 1 tingido
 pub const BORDA_OPACIDADE: f64 = 0.35;
 pub const SOMBRA_RAIO: f64 = 12.0;
@@ -44,8 +44,8 @@ pub const ESCALA_RECOLHIDA: f64 = 0.86;
 /// Códigos nomeados em `Nucleo.h` (enum TOKEN_*; 0-6 = vidro antigo).
 pub fn token(codigo: i32) -> Option<f64> {
     let (valor, min, max, padrao) = match codigo {
-        0 => (RAIO_ILHA, 0.0, 200.0, 31.0),
-        1 => (ALTURA_ILHA, 44.0, 200.0, 62.0),
+        0 => (RAIO_ILHA, 0.0, 200.0, 29.0),
+        1 => (ALTURA_ILHA, 44.0, 200.0, 58.0),
         2 => (TRANSPARENCIA, 0.0, 1.0, 0.5),
         3 => (BORDA_OPACIDADE, 0.0, 1.0, 0.35),
         4 => (SOMBRA_RAIO, 0.0, 100.0, 12.0),
@@ -113,7 +113,7 @@ pub fn token(codigo: i32) -> Option<f64> {
         59 => (20.0, 0.0, 100.0, 20.0), // ícone ilha (pt)
         60 => (5.0, 0.0, 100.0, 5.0), // padding ilha
         61 => (24.0, 0.0, 200.0, 24.0), // margem horizontal ilha
-        62 => (8.0, 0.0, 200.0, 8.0), // margem bottom ilha
+        62 => (18.0, 0.0, 200.0, 18.0), // margem bottom ilha (régua oficial)
         63 => (10.0, 0.0, 200.0, 10.0), // sombra círculo escuro raio
         64 => (4.0, 0.0, 200.0, 4.0), // sombra círculo claro raio
         65 => (3.0, -100.0, 100.0, 3.0), // sombra círculo Y
@@ -161,13 +161,17 @@ pub fn token(codigo: i32) -> Option<f64> {
         101 => (14.0, 0.0, 200.0, 14.0), // padding horizontal chip
         // Alpha CSS do vidro claro no JS (injetado, ver topo).
         102 => (0.72, 0.0, 1.0, 0.72), // vidro JS: alpha fundo claro
+        // Ilha régua oficial (quadro 130s): ~75% da largura, fixa.
+        103 => (340.0, 200.0, 600.0, 340.0), // ilha largura máxima
+        104 => (58.0, 44.0, 120.0, 58.0),    // ilha recolhida (lado)
+        105 => (26.0, 0.0, 100.0, 26.0),     // ícone ilha oficial (sem rótulo)
         _ => return None,
     };
     Some(valor_seguro(valor, min, max, padrao))
 }
 
 /// Maior código de token válido (testes de tabela varrem 0..=este).
-pub const TOKEN_MAXIMO: i32 = 102;
+pub const TOKEN_MAXIMO: i32 = 105;
 
 pub fn valor_seguro(valor: f64, min: f64, max: f64, padrao: f64) -> f64 {
     if valor.is_finite() && min.is_finite() && max.is_finite() && min <= max {

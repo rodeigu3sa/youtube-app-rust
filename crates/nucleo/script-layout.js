@@ -142,7 +142,7 @@
   ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, ytm-header, #header{ display:none!important; }
   [has-pivot-bar="true"] ytm-app{ padding-bottom:0!important; }
   ytm-app{ padding-top:0!important; padding-bottom:0!important; }
-  html[data-jaci-rota="assistir"] ytm-app{ padding-top:0!important; padding-bottom:24px!important; }
+  html[data-jaci-rota="assistir"] ytm-app{ padding-top:0!important; padding-bottom:0!important; background:#000!important; }
   html[data-jaci-rota="shorts"] ytm-app{ padding-top:0!important; padding-bottom:0!important; background:#000!important; }
   html[data-jaci-rota="shorts"] body{ background:#000!important; }
 
@@ -238,7 +238,19 @@
   .media-item-thumbnail-container img, ytm-thumbnail-renderer img, .video-thumbnail-container-large,
   .video-thumbnail-container-large img, a.media-item-thumbnail-container, .ytm-media-item-thumbnail{
     border-radius:0!important; margin-left:0!important; margin-right:0!important; }
-  .media-item-thumbnail-container, .video-thumbnail-container-large{ width:100vw!important; max-width:100vw!important; }
+  /* régua oficial: Home 1 coluna full-bleed (430pt caía no
+     breakpoint 2 colunas do rich grid); prateleira Shorts fica */
+  html[data-jaci-rota="inicio"] ytm-rich-grid-renderer #contents,
+  html[data-jaci-rota="inscricoes"] ytm-rich-grid-renderer #contents,
+  html[data-jaci-rota="inicio"] ytm-rich-grid-renderer .rich-grid-contents,
+  html[data-jaci-rota="inscricoes"] ytm-rich-grid-renderer .rich-grid-contents{
+    display:block!important; grid-template-columns:minmax(0,1fr)!important; }
+  html[data-jaci-rota="inicio"] ytm-rich-item-renderer, html[data-jaci-rota="inscricoes"] ytm-rich-item-renderer{
+    width:100%!important; max-width:100%!important; flex:none!important; }
+  ytm-rich-item-renderer .media-item-thumbnail-container,
+  ytm-rich-item-renderer .video-thumbnail-container-large,
+  ytm-video-with-context-renderer .media-item-thumbnail-container{
+    width:100%!important; max-width:100%!important; }
   .media-item-info, .compact-media-item-info{ padding:10px 12px 18px!important; }
   ytm-reel-shelf-renderer .reel-shelf-thumbnail-container, ytm-shorts-lockup-view-model img,
   ytm-reel-item-renderer img{ border-radius:12px!important; }
@@ -254,7 +266,7 @@
 
   /* ---------- assistir ---------- */
   html[data-jaci-rota="assistir"] #player-container-id, html[data-jaci-rota="assistir"] .player-container{
-    position:sticky!important; top:${window.__jaciApp ? '0px' : 'var(--jaci-topo)'}!important; z-index:60!important; background:#000!important; }
+    position:sticky!important; top:0!important; z-index:60!important; background:#000!important; }
   .slim-video-information-title, ytm-slim-video-information-renderer .title{
     font-size:18px!important; line-height:23px!important; font-weight:700!important; letter-spacing:-.2px!important; }
   .slim-owner-bylines, .owner-bylines{ font-size:13px!important; color:var(--jaci-sec)!important; }
@@ -272,13 +284,34 @@
   html[data-jaci-rota="assistir"] #player-container-id video,
   html[data-jaci-rota="assistir"] .player-container video{
     width:100%!important; height:100%!important; object-fit:contain!important; }
+  /* cadeia interna do player: sem isto o video height:100% de
+     pai colapsado some e só legenda HTML aparece (preto) */
+  html[data-jaci-rota="assistir"] .html5-video-player,
+  html[data-jaci-rota="assistir"] .html5-video-container,
+  html[data-jaci-mini="1"] .html5-video-player,
+  html[data-jaci-mini="1"] .html5-video-container{
+    position:absolute!important; inset:0!important;
+    width:100%!important; height:100%!important; }
+  html[data-jaci-rota="assistir"] #player-container-id video,
+  html[data-jaci-mini="1"] #player-container-id video{
+    position:absolute!important; inset:0!important; }
+  /* thumbnail duplicada e chrome-top web sob barra nativa */
+  html[data-jaci-rota="assistir"] .ytp-cued-thumbnail-overlay,
+  html[data-jaci-rota="assistir"] .ytp-thumbnail-overlay,
+  html[data-jaci-mini="1"] .ytp-cued-thumbnail-overlay,
+  html[data-jaci-rota="assistir"] .ytp-chrome-top,
+  html[data-jaci-mini="1"] .ytp-chrome-top,
+  html[data-jaci-mini="1"] .ytp-chrome-bottom,
+  html[data-jaci-mini="1"] .ytp-gradient-top,
+  html[data-jaci-mini="1"] .ytp-gradient-bottom{ display:none!important; }
   html[data-jaci-rota="assistir"] ytm-watch{ margin-top:0!important; padding-top:0!important; }
   html[data-jaci-rota="assistir"] ytm-slim-video-information-renderer{ margin-top:0!important; }
   /* miniplayer: só o vídeo preenche o cartão, resto some */
   html[data-jaci-mini="1"]{ overflow:hidden!important; }
+  html[data-jaci-mini="1"] ytm-app{ will-change:auto!important; transform:none!important; }
   html[data-jaci-mini="1"] #player-container-id,
   html[data-jaci-mini="1"] .player-container{
-    position:fixed!important; inset:0!important; width:100%!important; height:100%!important;
+    position:fixed!important; inset:0!important; width:100vw!important; height:100dvh!important;
     aspect-ratio:auto!important; z-index:2147483000!important; background:#000!important; }
   html[data-jaci-mini="1"] #player-container-id video,
   html[data-jaci-mini="1"] .player-container video{
@@ -322,7 +355,13 @@
   ${OPCOES.esconderUpsellPremium ? `
   ytm-mealbar-promo-renderer, ytd-mealbar-promo-renderer, ytm-premium-upsell-renderer,
   ytm-promo-renderer, ytm-yt-upsell-renderer, [class*="premium-upsell"],
-  ytm-button-renderer a[href*="/premium"], a[href*="youtube.com/premium"]{ display:none!important; }` : ''}
+  ytm-button-renderer a[href*="/premium"], a[href*="youtube.com/premium"],
+  a[href^="/premium"], a[href*="/paid_memberships"],
+  ytm-compact-link-renderer:has(a[href*="/premium"]),
+  ytm-compact-link-renderer:has(a[href*="/paid_memberships"]),
+  ytm-settings-link-renderer:has(a[href*="/premium"]),
+  ytm-account-section-renderer ytm-compact-link-renderer:has([class*="premium" i]){
+    display:none!important; }` : ''}
   ${OPCOES.esconderAnunciosCosmeticos ? `
   ytm-ad-slot-renderer, ytm-promoted-video-renderer, ytm-display-ad-renderer,
   ytm-companion-slot-renderer, ytm-in-feed-ad-layout-renderer, .ad-container{ display:none!important; }` : ''}
@@ -376,6 +415,13 @@
   const salvarAvatar = (src) => { try { if (avatarValido(src)) localStorage.setItem('jaci-yt-avatar', src); } catch {} };
   const limparAvatar = () => {
     try { localStorage.removeItem('jaci-yt-avatar'); } catch {}
+    // Incondicional: logout recarrega a página e a flag some;
+    // nativo é idempotente ao receber vazio de novo.
+    if (window.__jaciApp && window.webkit &&
+        window.webkit.messageHandlers.jaciAvatar) {
+      window.__jaciAvatarEnviado = '';
+      window.webkit.messageHandlers.jaciAvatar.postMessage('');
+    }
     const atual = document.getElementById('jaci-avatar');
     if (atual && atual.tagName === 'IMG') {
       const span = el('span', 'jaci-avatar', icone.pessoa);
@@ -398,7 +444,7 @@
     chromeMontado = true;
 
     if (OPCOES.seloDeTeste) {
-      const selo = el('div', 'jaci-selo', 'Jaci OTA v19 ✓');
+      const selo = el('div', 'jaci-selo', 'Jaci OTA v20 ✓');
       document.body.appendChild(selo);
       requestAnimationFrame(() => selo.classList.add('jaci-visivel'));
       setTimeout(() => { selo.classList.remove('jaci-visivel'); setTimeout(() => selo.remove(), 400); }, 2500);
@@ -600,10 +646,16 @@
 
     // avatar real da conta, colhido do topo nativo (escondido) ou da página "Você"
     const imgConta = logado !== true ? null : document.querySelector(
-      'ytm-pivot-bar-renderer img, ytm-mobile-topbar-renderer img, .topbar-menu-button-avatar-button img, ytm-account-header img, .account-header img, ytm-profile-icon img');
+      'ytm-pivot-bar-renderer img, ytm-mobile-topbar-renderer img, .topbar-menu-button-avatar-button img, ytm-account-header img, .account-header img');
     const src = imgConta && (imgConta.currentSrc || imgConta.src);
     if (src && avatarValido(src)) {
       salvarAvatar(src);
+      if (window.__jaciApp && window.webkit &&
+          window.webkit.messageHandlers.jaciAvatar &&
+          window.__jaciAvatarEnviado !== src) {
+        window.__jaciAvatarEnviado = src;
+        window.webkit.messageHandlers.jaciAvatar.postMessage(src);
+      }
       const atual = document.getElementById('jaci-avatar');
       if (atual && atual.tagName !== 'IMG') {
         const img = el('img', 'jaci-avatar'); img.className = 'jaci-avatar'; img.alt = '';

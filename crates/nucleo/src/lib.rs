@@ -691,6 +691,33 @@ pub unsafe extern "C" fn jaci_host_youtube(host: *const c_char, permitir_music: 
     i32::from(decisoes::host_youtube(&host, permitir_music != 0))
 }
 
+/// Sugestões de busca parseadas no Rust (uma por linha).
+/// Liberar com `jaci_liberar_texto`.
+///
+/// # Safety
+/// SAFETY: `bruto` string C válida ou nulo; `tamanho` nulo/gravável.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_sugestoes_busca(
+    bruto: *const c_char,
+    tamanho: *mut usize,
+) -> *mut u8 {
+    // SAFETY: contrato acima.
+    let bruto = unsafe { texto_c(bruto) };
+    entregar_texto(move || decisoes::sugestoes_busca(&bruto), tamanho)
+}
+
+/// URL de resultados da busca (termo escapado no Rust).
+/// Liberar com `jaci_liberar_texto`.
+///
+/// # Safety
+/// SAFETY: `termo` string C válida ou nulo; `tamanho` nulo/gravável.
+#[no_mangle]
+pub unsafe extern "C" fn jaci_url_busca(termo: *const c_char, tamanho: *mut usize) -> *mut u8 {
+    // SAFETY: contrato acima.
+    let termo = unsafe { texto_c(termo) };
+    entregar_texto(move || decisoes::url_busca(&termo), tamanho)
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

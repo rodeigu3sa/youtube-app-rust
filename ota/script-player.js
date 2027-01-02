@@ -18,9 +18,10 @@
 
   // Diagnóstico sanitizado (sem token/cookie): a casca lê e mostra.
   var diag = window.__jaciDiag = {
-    script: 19, login: null, spaNavegacoes: 0, anunciosPulados: 0,
+    script: 20, login: null, spaNavegacoes: 0, anunciosPulados: 0,
     qualidadeAlvo: null, qualidadeReal: null, qualidadeApi: null,
-    videoAltura: 0, sponsorPulos: 0, qualidadeDesistiu: false,
+    videoAltura: 0, videoLargura: 0, videoRect: '', readyState: 0,
+    tempoAtual: 0, pausado: null, sponsorPulos: 0, qualidadeDesistiu: false,
     sponsorSegmentos: 0, ultimoErro: null
   };
   function erroDiag(e) { diag.ultimoErro = String((e && e.message) || e).slice(0, 120); }
@@ -209,7 +210,15 @@
       var mp = document.querySelector('#movie_player');
       var vid = idVideoAtual();
       var v = videoPrincipal();
-      if (v) diag.videoAltura = v.videoHeight || 0;
+      if (v) {
+        diag.videoAltura = v.videoHeight || 0;
+        diag.videoLargura = v.videoWidth || 0;
+        var r = v.getBoundingClientRect();
+        diag.videoRect = Math.round(r.width) + 'x' + Math.round(r.height);
+        diag.readyState = v.readyState;
+        diag.tempoAtual = Math.round(v.currentTime || 0);
+        diag.pausado = v.paused;
+      }
       if (!vid) { resetQualidade(); return; }
       if (!qualidade || qualidade.vid !== vid) {
         qualidade = { vid: vid, alvo: null, tentativas: 0, ultima: 0,

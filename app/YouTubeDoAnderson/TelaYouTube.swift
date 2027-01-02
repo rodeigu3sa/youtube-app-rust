@@ -70,6 +70,8 @@ final class PonteWeb: ObservableObject {
     @Published var abaAtiva: AbaApp = .inicio
     @Published var estadoPlayer: EstadoPlayer = .oculto
     @Published var ilhaRecolhida = false
+    /// Avatar real da conta (ilha oficial), colhido pelo JS.
+    @Published var avatarURL: URL?
     @Published var erroCarga: String?
     /// Chave dona do erro (retry recarrega ESTA webview, não outra).
     @Published var erroCargaChave: String?
@@ -151,7 +153,7 @@ final class PonteWeb: ObservableObject {
         let coordenador = Coordenador(chave: chave, ponte: self)
         coordenadores[chave] = coordenador
         for nome in ["jaciVideo", "jaciShorts", "jaciMinimizar",
-                     "jaciAba", "jaciArrastar", "jaciPipSaiu"] {
+                     "jaciAba", "jaciArrastar", "jaciPipSaiu", "jaciAvatar"] {
             config.userContentController.add(coordenador, name: nome)
         }
         if let regraBloqueio {
@@ -800,6 +802,21 @@ final class Coordenador: NSObject, WKNavigationDelegate, WKUIDelegate,
                 ponte.webPlayer?.evaluateJavaScript(
                     "window.__jaciMini&&window.__jaciMini(true)",
                     completionHandler: nil)
+            }
+        case "jaciAvatar":
+            // Vazio = logout: avatar da conta antiga some da ilha.
+            if (message.body as? String) == "" {
+                ponte.avatarURL = nil
+                return
+            }
+            // Só foto de conta Google https; nada de URL arbitrária.
+            if let texto = message.body as? String,
+               let url = URL(string: texto), url.scheme == "https",
+               let h = url.host,
+               h == "googleusercontent.com" || h.hasSuffix(".googleusercontent.com")
+                    || h == "yt3.ggpht.com" || h.hasSuffix(".ggpht.com"),
+               ponte.avatarURL != url {
+                ponte.avatarURL = url
             }
         default:
             break

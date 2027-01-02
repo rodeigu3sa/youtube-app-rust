@@ -163,7 +163,10 @@ enum {
     TOKEN_CHIPS_PADDING_HORIZONTAL = 99,
     TOKEN_TOQUE_ALTURA_MINIMA = 100,
     TOKEN_CHIP_PADDING_HORIZONTAL = 101,
-    TOKEN_VIDRO_ALPHA_JS = 102
+    TOKEN_VIDRO_ALPHA_JS = 102,
+    TOKEN_ILHA_LARGURA_MAXIMA = 103,
+    TOKEN_ILHA_RECOLHIDA_LADO = 104,
+    TOKEN_ILHA_ICONE_OFICIAL = 105
 };
 /// Aliases antigos de vidro (mesmos códigos).
 enum {
@@ -227,6 +230,10 @@ int32_t jaci_mostrar_chips(int32_t aba, int32_t rota);
 /// 1 se a ilha recolhe dada a rolagem acumulada.
 int32_t jaci_ilha_recolhe(double deslocamento, double delta_acumulado,
                           int32_t recolhida_atual);
+/// Busca nativa: sugestões parseadas (uma por linha) e URL de
+/// resultados escapada, regra no Rust. Liberar com jaci_liberar_texto.
+uint8_t *jaci_sugestoes_busca(const char *bruto, size_t *tamanho);
+uint8_t *jaci_url_busca(const char *termo, size_t *tamanho);
 
 #ifdef __cplusplus
 }

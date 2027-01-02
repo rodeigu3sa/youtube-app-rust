@@ -174,6 +174,61 @@ pub fn host_youtube(host: &str, permitir_music: bool) -> bool {
     host == "youtube.com" || host.ends_with(".youtube.com")
 }
 
+/// Sugestões da busca (suggestqueries JSONP `window.google.ac.h(
+/// ["termo",[["sug",0],...]])` ou JSON puro): devolve uma por
+/// linha, sem duplicar, teto 8, sem controle/invisível.
+pub fn sugestoes_busca(bruto: &str) -> String {
+    let inicio = bruto.find('[').unwrap_or(bruto.len());
+    let fim = bruto.rfind(']').map_or(bruto.len(), |i| i + 1);
+    if inicio >= fim {
+        return String::new();
+    }
+    let Ok(valor) = serde_json::from_str::<serde_json::Value>(&bruto[inicio..fim]) else {
+        return String::new();
+    };
+    let mut saida: Vec<String> = Vec::new();
+    if let Some(lista) = valor.get(1).and_then(|v| v.as_array()) {
+        for item in lista {
+            let texto = item
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(|v| v.as_str())
+                .or_else(|| item.as_str())
+                .unwrap_or("");
+            let limpo: String = texto
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect::<String>()
+                .trim()
+                .to_string();
+            if !limpo.is_empty() && !saida.contains(&limpo) {
+                saida.push(limpo);
+            }
+            if saida.len() >= 8 {
+                break;
+            }
+        }
+    }
+    saida.join("\n")
+}
+
+/// URL de resultados da busca com termo escapado no Rust
+/// (espaço vira +, & = + ? # % escapados — "rock & roll" inteiro).
+pub fn url_busca(termo: &str) -> String {
+    let mut q = String::new();
+    for b in termo.trim().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                q.push(b as char)
+            }
+            b' ' => q.push('+'),
+            _ => q.push_str(&format!("%{b:02X}")),
+        }
+    }
+    format!("https://m.youtube.com/results?search_query={q}")
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -276,5 +331,16 @@ mod testes {
         assert!(!host_youtube("music.youtube.com", false));
         assert!(host_youtube("music.youtube.com", true));
         assert!(!host_youtube("fakeyoutube.com", true));
+    }
+
+    #[test]
+    fn busca_sugestoes_e_url() {
+        let bruto = r#"window.google.ac.h(["rock",[["rock in rio",0],["rock & roll",0],["rock in rio",0]],{}])"#;
+        assert_eq!(sugestoes_busca(bruto), "rock in rio\nrock & roll");
+        assert_eq!(sugestoes_busca("lixo"), "");
+        assert_eq!(
+            url_busca("rock & roll?"),
+            "https://m.youtube.com/results?search_query=rock+%26+roll%3F"
+        );
     }
 }
