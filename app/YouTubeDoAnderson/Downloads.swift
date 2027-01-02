@@ -573,7 +573,8 @@ final class GerenciadorDownloads: ObservableObject {
         // rotação do vídeo original preservada (B9/B10).
         let faixaVideo = try await tv.load(.timeRange)
         let faixaAudio = try await ta.load(.timeRange)
-        let intersecao = CMTimeRangeGetIntersection(faixaVideo, faixaAudio)
+        // Swift importa o 2º parâmetro C com rótulo: otherRange:.
+        let intersecao = CMTimeRangeGetIntersection(faixaVideo, otherRange: faixaAudio)
         guard intersecao.duration.isValid, intersecao.duration.isNumeric,
               intersecao.duration.seconds > 0.5 else {
             throw NSError(domain: "mux", code: 6, userInfo: [
